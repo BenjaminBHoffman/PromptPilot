@@ -1,0 +1,1 @@
+{"tools":[{"toolSpec":{"name":"get_weather","description":"Get the weather for a city","inputSchema":{"json":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}}]}

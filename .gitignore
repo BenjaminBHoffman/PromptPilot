@@ -1,0 +1,31 @@
+@'
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log
+
+# Secrets and local config
+.env
+.env.*
+*.pem
+*accessKeys*.csv
+credentials
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Node / frontend
+node_modules/
+dist/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+desktop.ini
+'@ | Set-Content -Path .gitignore -Encoding ascii

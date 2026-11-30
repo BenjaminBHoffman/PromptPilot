@@ -11,8 +11,9 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 - ✅ Proposal submitted; we build to it with the two decisions below.
 - ✅ AWS account set up: IAM users and group, budget alert, Terraform state bucket, MFA for root and `charlie`.
 - ✅ Bedrock access confirmed; catalog and agent models verified with real calls; prices researched.
-- ⏳ Logan and Ben finishing their own AWS setup (steps in the context file).
-- ⏳ Phase 0 items below, then Phase 1.
+- ✅ All model checks done: Nemotron Nano 9B tested (with `/no_think`), quotas checked (100M tokens per minute on demand for every model we use), prices confirmed on the official pricing page.
+- ✅ Test fixtures, `catalog.json`, `.gitignore`, `.gitattributes`, and docs committed. Ben is signed in; budget alerts use his new email.
+- ⏳ Logan signing in, and Ben's repo skeleton. Charlie can start Phase 1 now.
 
 **Team and ownership**
 
@@ -33,9 +34,12 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 | IAM users | `charlie`, `logan`, `ben` in group `promptpilot-devs`; CLI profile `promptpilot` |
 | Terraform state bucket | `promptpilot-tfstate-261806339870` (versioned, Block Public Access on) |
 | Budget | `promptpilot-monthly`, $20/month, emails all three of us at 80% actual and 100% forecast |
-| Catalog models (verified) | `nvidia.nemotron-nano-9b-v2` (test pending), `qwen.qwen3-next-80b-a3b`, `qwen.qwen3-coder-next`, `openai.gpt-oss-120b-1:0`, `deepseek.v3.2` |
+| Catalog models (verified) | `nvidia.nemotron-nano-9b-v2`, `qwen.qwen3-next-80b-a3b`, `qwen.qwen3-coder-next`, `openai.gpt-oss-120b-1:0`, `deepseek.v3.2` |
 | Agent candidates (tool use verified) | `qwen.qwen3-next-80b-a3b` (default), `openai.gpt-oss-120b-1:0`, `moonshotai.kimi-k2.5` |
 | Model prices (per 1M tokens, in / out) | Nemotron Nano 9B $0.06 / $0.23; Qwen3 Next $0.15 / $1.20; Qwen3 Coder Next $0.50 / $1.20; gpt-oss-120b $0.15 / $0.60; DeepSeek V3.2 $0.62 / $1.85; Kimi K2.5 $0.60 / $3.00 |
+| Backup cheap model | `openai.gpt-oss-20b-1:0` ($0.07 / $0.30), if Nemotron's answers are too weak |
+| Quotas | 100,000,000 tokens per minute on demand for every model we use, so throttling isn't a concern |
+| Local repo path (Charlie) | `C:\Users\kurt_\OneDrive\Documents\School\CS1660\PromptPilot` |
 | Not usable | `meta.llama3-3-70b-instruct` (Legacy), `openai.gpt-6-*` (require an AWS Sales agreement) |
 
 **Decisions made**
@@ -44,7 +48,12 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 - **Reviewer change:** both `POST` routes go straight from API Gateway to SQS. The old API Lambda becomes a read-only Lambda for the `GET` routes, and the Router takes over input validation and ownership checks.
 - **Proposal:** we are not revising the proposal. We build to it, with the two changes above.
 
-**Windows tips:** put JSON for AWS CLI arguments in files and pass them as `file://name.json`, created with `Set-Content -Encoding ascii`. Set the profile with `$env:AWS_PROFILE = "promptpilot"` (no `set` in front) in every new PowerShell window. Models can be marked legacy at any time; re-check with `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table` before the demo.
+**Model behavior notes**
+
+- **Reasoning text.** Nemotron Nano 9B writes its thinking first and ends it with `</think>`. Sending `/no_think` as the system prompt turns that off (tested). The Router always sends `/no_think` to Nemotron, and for every model keeps only the text after `</think>` if one appears, since gpt-oss and DeepSeek can also return reasoning.
+- **Output limits.** gpt-oss-120b has a 128,000-token context window and returns at most 16,384 tokens per response, so the Router never sets `maxTokens` above 16,384 for it.
+
+**Windows tips:** put JSON for AWS CLI arguments in files and pass them as `file://name.json`, created with `Set-Content -Encoding ascii`. Set the profile with `$env:AWS_PROFILE = "promptpilot"` (no `set` in front) in every new PowerShell window. Keep the repo outside OneDrive if you see strange Git errors (OneDrive can lock files in `.git`). Work on branches and merge through pull requests so changes don't collide. Models can be marked legacy at any time; re-check with `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table` before the demo.
 
 ---
 
@@ -52,50 +61,30 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 
 These steps remove the biggest unknowns before anyone writes real code.
 
-### Step 0.1: Finish the model details (Charlie)
-
-Prices (official Bedrock pricing page, us-east-1 standard tier), context windows, and open-weight status are filled in `infra/catalog.json`. What's left:
-
-- [ ] Test the swapped cheap model, `nvidia.nemotron-nano-9b-v2`. It replaces `nvidia.nemotron-nano-12b-v2`, which is a vision-language model that costs more ($0.20 in / $0.60 out versus $0.06 / $0.23):
-  ```powershell
-  aws bedrock-runtime converse --region us-east-1 --model-id nvidia.nemotron-nano-9b-v2 --messages file://messages.json --query "output.message.content[?text].text" --output text
-  ```
-  If it fails, put the 12B back in `catalog.json` with its prices.
-- [ ] Check tokens-per-minute quotas:
-  ```powershell
-  aws service-quotas list-service-quotas --service-code bedrock --region us-east-1 --query "Quotas[].[QuotaName,Value]" --output text | Select-String -Pattern "Nemotron|Qwen3 Next|Coder Next|gpt-oss|DeepSeek V3.2|Kimi" | Select-String -Pattern "tokens per minute"
-  ```
-  Note the values for on-demand use in us-east-1. Anything under about 100,000 tokens per minute could throttle during the 20-prompt agent comparison, so space out those runs or request an increase.
-- [ ] Copy the test files into the repo so anyone can re-run the checks (adjust the repo path if yours differs):
-  ```powershell
-  New-Item -ItemType Directory -Force -Path C:\Users\kurt_\CS1660_Final_Project\router\tests\fixtures
-  Copy-Item messages.json, tool-messages.json, tool-config.json C:\Users\kurt_\CS1660_Final_Project\router\tests\fixtures\
-  ```
-- [ ] Copy `catalog.json` into `infra/` in the repo.
-- [ ] Before the demo, glance at the Qwen3 Coder Next and Qwen3 Next model cards to confirm their context windows. The catalog uses a safe 128,000 tokens for every model.
-- [ ] Confirm the gpt-oss-120b us-east-1 price on the pricing page's OpenAI tab (the page showed only the Sydney rate; we used $0.15 / $0.60).
-- [ ] If Ben's new email isn't in the budget alerts yet, update both alerts (Billing → Budgets → `promptpilot-monthly` → Edit).
-
-### Step 0.2: Repository layout (Ben, day 2)
+### Step 0.1: Repository skeleton (Ben)
 
 ```
-CS1660_Final_Project/
+PromptPilot/
+├── .gitignore  .gitattributes        # already committed
+├── docs/                  # implementation plan + context file (committed)
 ├── infra/                 # Terraform root module
 │   ├── backend.tf  providers.tf  variables.tf  outputs.tf
 │   ├── frontend.tf  auth.tf  api.tf  routing.tf  data.tf
 │   ├── iam.tf  monitoring.tf  ci.tf  catalog.tf
-│   └── catalog.json       # the 3–5 models
+│   └── catalog.json       # the 5 catalog models (committed)
 ├── router/                # Router Lambda (container)
 │   ├── Dockerfile
 │   ├── app/handler.py  app/agent.py  app/tools.py  app/fallback.py
-│   └── tests/
+│   └── tests/fixtures/    # messages.json, tool-messages.json, tool-config.json, system-nothink.json (committed)
 ├── read_api/              # read-only Lambda (zip)
 │   └── handler.py
 ├── frontend/              # Vite + React
 └── .github/workflows/     # ci.yml, deploy-router.yml, deploy-frontend.yml
 ```
 
-**Done when:** the boxes above are checked, all three of you can run AWS commands as your own user, and the repo skeleton is pushed.
+Create the missing folders and empty files on a branch, merge through a pull request, and leave the committed files above as they are.
+
+**Done when:** Logan can run AWS commands as his own user (Ben and Charlie already can), and the repo skeleton is merged to `main`.
 
 ---
 
@@ -199,7 +188,7 @@ Rules:
    1. Read `userSub` and `type` from **message attributes**. Ignore any `userSub` in the body.
    2. Validate the body: ULID format, text length 1–32,000, preference in the allowed list. If invalid, write the prompt as `FAILED` with the error and **delete the message** (don't retry bad input).
    3. `PutItem` the prompt with `status = ROUTING` and `ConditionExpression: attribute_not_exists(SK)`. If the condition fails, this is a duplicate delivery, so stop.
-   4. **For now, hard-code** a recommendation (the cheapest model in the catalog).
+   4. **For now, hard-code** a recommendation (the cheapest model in the catalog, `nemotron-nano-9b-v2`).
    5. Update the item to `RECOMMENDED`.
 4. IAM: SQS receive, delete, change visibility on the job queue; DynamoDB `GetItem`, `PutItem`, `UpdateItem`, `Query` on the table.
 
@@ -372,7 +361,7 @@ For a **RUN** message:
 1. **Ownership check:** `GetItem USER#<userSub> / PROMPT#<promptId>`. If missing, discard the message and log it. This is what stops one user from running another user's prompt.
 2. **Ready check:** if the prompt isn't `RECOMMENDED`, write the run as `FAILED` with "prompt not ready."
 3. `PutItem` the run (`PK = PROMPT#<id>`, `SK = RUN#<ulid>`, `ownerSub`, `status = RUNNING`) with `attribute_not_exists(SK)`.
-4. Call the chosen model with Converse (`maxTokens` cap, for example 1,024).
+4. Call the chosen model with Converse (`maxTokens` cap, for example 1,024, and never above the model's limit; gpt-oss-120b allows 16,384). For Nemotron, send `/no_think` as the system prompt. For every model, keep only the text after `</think>` if one appears, and record the full output token count for cost.
 5. Write the response, input and output tokens, latency, cost, and `status = DONE`.
 6. On throttling or 5xx: let SQS retry. On validation errors: mark `FAILED` and delete the message.
 
@@ -467,7 +456,7 @@ Cover: architecture diagram, fresh-clone-to-deploy steps, how to add a model to 
 
 ### Step 5.3: Record the demo (Logan leads)
 
-1. **Re-check models** a day before recording: run the active-models command from the Windows tips at the top and test each catalog model once, in case one was marked legacy.
+1. **Re-check models** a day before recording: run the active-models command from the Windows tips at the top and test each catalog model once, in case one was marked legacy. Also glance at the Qwen3 Next and Qwen3 Coder Next model cards to confirm their context windows (the catalog uses a safe 128,000).
 2. **Warm up** before recording: run a few prompts so the Lambdas aren't cold.
 3. Script it against the Demo Plan and time each segment.
 4. Record the user flow and the developer view separately, then edit together.
@@ -494,7 +483,7 @@ Cut in this order, starting with item 1:
 
 | Week | Logan | Ben | Charlie |
 |---|---|---|---|
-| 0 | Own AWS setup | Own AWS setup; repo skeleton | Remaining Step 0.1 items |
+| 0 | Own AWS setup | ✅ AWS setup; repo skeleton | ✅ Done; start Phase 1 |
 | 1 | Cognito, frontend skeleton | DynamoDB, SQS, API Gateway → SQS | Router skeleton |
 | 2 | CloudFront, polling UI | Read Lambda, catalog seed | CI/CD, first deploys |
 | 3 | Agent-steps panel (mocked data) | Help test the agent | Tools, agent loop, fallback, model pick |

@@ -77,13 +77,18 @@ Bedrock no longer needs manual model enablement; models enable on first call. Al
 
 | Role | Model ID | Input | Output |
 |---|---|---|---|
-| Cheapest | `nvidia.nemotron-nano-9b-v2` *(swap from 12B; test call pending)* | $0.06 | $0.23 |
+| Cheapest | `nvidia.nemotron-nano-9b-v2` | $0.06 | $0.23 |
 | Fast, balanced | `qwen.qwen3-next-80b-a3b` | $0.15 | $1.20 |
 | Coding | `qwen.qwen3-coder-next` | $0.50 | $1.20 |
 | Reasoning | `openai.gpt-oss-120b-1:0` | $0.15 | $0.60 |
 | Best quality | `deepseek.v3.2` | $0.62 | $1.85 |
 
-Context windows are set to a safe 128,000 for all models in `catalog.json`.
+Prices are confirmed on the official Bedrock pricing page. Context windows are set to a safe 128,000 for all models in `catalog.json` (exact for gpt-oss-120b). Quotas are 100,000,000 tokens per minute on demand for every model we use, so throttling isn't a concern. Backup cheap model: `openai.gpt-oss-20b-1:0` ($0.07 / $0.30).
+
+**Model behavior notes:**
+
+- Nemotron Nano 9B is a reasoning model: it writes its thinking, ends it with `</think>`, then answers. Sending `/no_think` as the system prompt turns that off (tested). The Router always sends `/no_think` to Nemotron and, for every model, keeps only the text after `</think>` if one appears (gpt-oss and DeepSeek can also return reasoning).
+- gpt-oss-120b returns at most 16,384 tokens per response; never set `maxTokens` above that for it.
 
 **Agent model:** default `qwen.qwen3-next-80b-a3b`; backups `openai.gpt-oss-120b-1:0` and `moonshotai.kimi-k2.5` ($0.60 / $3.00, not in catalog, so it needs its own IAM ARN if chosen). All three passed a single-tool Converse test (`stopReason: tool_use`). Final pick comes from the 20-prompt comparison in Phase 2.
 
@@ -127,7 +132,7 @@ GitHub Actions (OIDC) ──> ECR image + Lambda update; S3 sync + CloudFront in
 
 - Read `userSub` **only from message attributes**, never the body.
 - ROUTE: validate (ULID, text 1–32,000 chars, known preference) → `PutItem` with `attribute_not_exists(SK)` (duplicate deliveries stop here) → run the agent → write recommendation, trace, `RECOMMENDED`.
-- RUN: **ownership check** (`GetItem USER#<sub>/PROMPT#<id>`; if missing, discard) → prompt must be `RECOMMENDED` → create run item → call the model via Converse → write response, tokens, latency, cost, `DONE` or `FAILED`.
+- RUN: **ownership check** (`GetItem USER#<sub>/PROMPT#<id>`; if missing, discard) → prompt must be `RECOMMENDED` → create run item → call the model via Converse (`/no_think` system prompt for Nemotron; strip anything before `</think>`) → write response, tokens, latency, cost, `DONE` or `FAILED`.
 - Validation errors fail immediately (delete the message). Throttling and 5xx are retried by SQS.
 - SQS: batch size 1, `ReportBatchItemFailures`, visibility timeout 30 min (6× the 5-min function timeout), `maxReceiveCount = 3`.
 
@@ -184,10 +189,11 @@ JSON logs with `promptId`, `runId`, `step`, `tool`, `ms`, `ok` (14-day retention
 ## Repo layout
 
 ```
-CS1660_Final_Project/
+PromptPilot/        (repo root; .gitignore, .gitattributes committed)
+├── docs/           implementation plan + this context file (committed)
 ├── infra/          backend.tf providers.tf variables.tf outputs.tf frontend.tf auth.tf
-│                   api.tf routing.tf data.tf iam.tf monitoring.tf ci.tf catalog.tf catalog.json
-├── router/         Dockerfile, app/{handler,agent,tools,fallback}.py, tests/ (fixtures/ holds test JSON)
+│                   api.tf routing.tf data.tf iam.tf monitoring.tf ci.tf catalog.tf catalog.json (catalog.json committed)
+├── router/         Dockerfile, app/{handler,agent,tools,fallback}.py, tests/fixtures/ (test JSON files committed)
 ├── read_api/       handler.py
 ├── frontend/       Vite + React (Amplify Auth for Cognito)
 └── .github/workflows/  ci.yml, deploy-router.yml, deploy-frontend.yml
@@ -197,20 +203,19 @@ CS1660_Final_Project/
 
 ## Status (as of 2026-11-30)
 
-**Done:** proposal submitted; AWS account, IAM users, group, budget, and state bucket created; MFA on for root and `charlie`; Bedrock access and models verified; prices researched; `catalog.json` drafted.
+**Done:** proposal submitted; AWS account, IAM users, group, budget (with Ben's new email), and state bucket created; MFA on for root and `charlie`; Ben signed in; Bedrock access, all models, quotas, and prices verified; Nemotron `/no_think` tested; test fixtures, `catalog.json`, `.gitignore`, `.gitattributes`, and docs committed.
 
 **Open in Phase 0:**
 
-- [ ] Logan and Ben: finish AWS setup (below).
-- [ ] Charlie: test `nvidia.nemotron-nano-9b-v2`, check Bedrock tokens-per-minute quotas, copy test JSON files into `router/tests/fixtures/` and `catalog.json` into `infra/`.
-- [ ] Ben: push the repo skeleton.
-- [ ] Ben's budget-alert email is being changed; use his new address in `monitoring.tf` SNS subscriptions too.
+- [ ] Logan: finish AWS setup (below).
+- [ ] Ben: push the repo skeleton (missing folders and empty files) on a branch and merge through a pull request.
+- Charlie's Phase 0 work is done; he's starting Phase 1 (Router skeleton, CI/CD).
 
 ## Phases and who does what
 
 | Week | Logan | Ben | Charlie |
 |---|---|---|---|
-| 0 | Finish AWS setup | Finish AWS setup; repo skeleton | Model checks above |
+| 0 | Finish AWS setup | ✅ AWS setup; repo skeleton | ✅ Done; start Phase 1 |
 | 1 | Cognito; frontend skeleton | DynamoDB, SQS + DLQ, API Gateway → SQS | Router skeleton (hard-coded recommendation) |
 | 2 | CloudFront; polling UI | Read Lambda; catalog seed | CI/CD and first deploys |
 | 3 | Agent-steps panel (mock data) | Help test the agent | Tools, agent loop, fallback, agent-model pick |
@@ -226,7 +231,7 @@ CS1660_Final_Project/
 
 ---
 
-## Your first task: AWS setup (Logan and Ben)
+## Your first task: AWS setup (Logan; Ben is done)
 
 1. Open the console sign-in URL (private window if you're signed into a personal AWS account). Username `logan` or `ben`, temporary password from Charlie's DM. Set a new password.
 2. Top-right username → **Security credentials** → **Assign MFA device** → authenticator app.
@@ -253,3 +258,5 @@ CS1660_Final_Project/
 - **A generic `usage: aws [options]...` error** means part of the command was missing or split. Run one command per line.
 - **Wrong account number from `get-caller-identity`** means you're on your personal profile.
 - **Legacy or gated models** return `ResourceNotFoundException` or `AccessDeniedException`; pick another model from `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table`.
+- **OneDrive and Git:** OneDrive can lock or duplicate files inside `.git`. If Git acts strangely, move the repo outside OneDrive (for example `C:\dev\PromptPilot`).
+- **Avoid collisions:** work on a branch (`git switch -c yourname/topic`) and merge through a pull request. If a push is rejected, run `git pull --rebase origin main`, then push again.

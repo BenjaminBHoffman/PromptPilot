@@ -1,0 +1,62 @@
+[
+  {
+    "PK": "CATALOG",
+    "SK": "MODEL#nemotron-nano-9b-v2",
+    "displayName": "NVIDIA Nemotron Nano 2 (9B)",
+    "bedrockModelId": "nvidia.nemotron-nano-9b-v2",
+    "parameters": "9B",
+    "contextWindow": 128000,
+    "priceInPer1M": 0.06,
+    "priceOutPer1M": 0.23,
+    "speedTier": "fast",
+    "strengths": ["short answers", "summaries", "simple rewrites"]
+  },
+  {
+    "PK": "CATALOG",
+    "SK": "MODEL#qwen3-next-80b",
+    "displayName": "Qwen3 Next 80B A3B",
+    "bedrockModelId": "qwen.qwen3-next-80b-a3b",
+    "parameters": "80B total, about 3B active (mixture of experts)",
+    "contextWindow": 128000,
+    "priceInPer1M": 0.15,
+    "priceOutPer1M": 1.20,
+    "speedTier": "fast",
+    "strengths": ["general tasks", "tool use", "balanced quality and cost"]
+  },
+  {
+    "PK": "CATALOG",
+    "SK": "MODEL#qwen3-coder-next",
+    "displayName": "Qwen3 Coder Next",
+    "bedrockModelId": "qwen.qwen3-coder-next",
+    "parameters": "see Bedrock model card",
+    "contextWindow": 128000,
+    "priceInPer1M": 0.50,
+    "priceOutPer1M": 1.20,
+    "speedTier": "medium",
+    "strengths": ["coding", "debugging", "code explanation"]
+  },
+  {
+    "PK": "CATALOG",
+    "SK": "MODEL#gpt-oss-120b",
+    "displayName": "gpt-oss-120b",
+    "bedrockModelId": "openai.gpt-oss-120b-1:0",
+    "parameters": "about 117B total, about 5B active (mixture of experts)",
+    "contextWindow": 128000,
+    "priceInPer1M": 0.15,
+    "priceOutPer1M": 0.60,
+    "speedTier": "medium",
+    "strengths": ["reasoning", "math", "multi-step problems"]
+  },
+  {
+    "PK": "CATALOG",
+    "SK": "MODEL#deepseek-v3.2",
+    "displayName": "DeepSeek V3.2",
+    "bedrockModelId": "deepseek.v3.2",
+    "parameters": "about 671B total, about 37B active (mixture of experts)",
+    "contextWindow": 128000,
+    "priceInPer1M": 0.62,
+    "priceOutPer1M": 1.85,
+    "speedTier": "slow",
+    "strengths": ["best overall quality", "long, detailed answers", "hard reasoning and coding"]
+  }
+]

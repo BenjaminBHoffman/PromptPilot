@@ -52,14 +52,19 @@ function Call([string]$Method, [string]$Path, [string]$Token, $Body) {
     if ($Body) { $params.Body = ($Body | ConvertTo-Json -Compress); $params.ContentType = "application/json" }
     try {
         $r = Invoke-WebRequest @params
-        $json = $null
-        if ($r.Content) { $json = $r.Content | ConvertFrom-Json }
-        return [pscustomobject]@{ Status = [int]$r.StatusCode; Json = $json }
     } catch {
         $code = 0
-        if ($_.Exception.Response) { $code = [int]$_.Exception.Response.StatusCode }
+        if ($_.Exception.PSObject.Properties["Response"] -and $_.Exception.Response) {
+            $code = [int]$_.Exception.Response.StatusCode
+        }
         return [pscustomobject]@{ Status = $code; Json = $null }
     }
+    # POST goes straight to SQS, which may answer in XML rather than JSON.
+    $json = $null
+    if ($r.Content) {
+        try { $json = $r.Content | ConvertFrom-Json } catch { $json = $null }
+    }
+    return [pscustomobject]@{ Status = [int]$r.StatusCode; Json = $json }
 }
 
 function Wait-Prompt([string]$Id, [string]$Token) {

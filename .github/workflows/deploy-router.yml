@@ -1,12 +1,11 @@
 name: deploy-router
 
-# Manual only until the ECR repository and OIDC deploy role exist (ci.tf).
-# Then add:
-#   push:
-#     branches: [main]
-#     paths: ["router/**"]
+# Deploys on every merge to main that changes the Router, or manually.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["router/**"]
 
 permissions:
   id-token: write

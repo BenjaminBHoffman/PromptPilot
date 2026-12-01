@@ -210,15 +210,19 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 - [ ] Logan: finish AWS setup (below).
 - Repo skeleton and the Phase 1 starter are merged.
 
-**Phase 1 in progress:** targeted apply done (ECR, deploy role, site bucket, CloudFront). Next: first deploy-router run, full `terraform apply`, smoke test (`scripts/phase1-smoke-test.ps1`), then Logan deploys the frontend. Follow `docs/PHASE1-GUIDE.md`.
+**Phase 1 deployed and verified:** the whole stack is applied with Terraform, the Router deploys through GitHub Actions, the smoke test passes 15/15, and the frontend is live on CloudFront and works end to end. Merges to `main` that touch `router/` or `frontend/` deploy automatically. Remaining Phase 1 checks: the two-user browser walkthrough and confirming `POST /prompts` without a valid token returns 401.
+
+**Next: Phase 2, the agent loop (Charlie).** The Router currently uses `router/app/fallback.py` rules; Phase 2 adds `agent.py` and `tools.py` with Bedrock Converse tool use.
+
+**Deployed values:** run `terraform output` in `infra` (API URL, CloudFront domain, Cognito IDs, site bucket, distribution ID, deploy role ARN, queue URL). The GitHub repository has these as Actions *variables*: `AWS_DEPLOY_ROLE_ARN`, `API_URL`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `SITE_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`.
 
 ## Phases and who does what
 
 | Week | Logan | Ben | Charlie |
 |---|---|---|---|
 | 0 | Finish AWS setup | ✅ AWS setup; repo skeleton | ✅ Done; start Phase 1 |
-| 1 | Cognito; frontend skeleton | DynamoDB, SQS + DLQ, API Gateway → SQS | Router skeleton (hard-coded recommendation) |
-| 2 | CloudFront; polling UI | Read Lambda; catalog seed | CI/CD and first deploys |
+| 1 | ✅ Cognito; frontend skeleton | ✅ DynamoDB, SQS + DLQ, API Gateway → SQS | ✅ Router skeleton (rule-based recommendation) |
+| 2 | ✅ CloudFront; polling UI | ✅ Read Lambda; catalog seed | ✅ CI/CD and first deploys |
 | 3 | Agent-steps panel (mock data) | Help test the agent | Tools, agent loop, fallback, agent-model pick |
 | 4 | Run UI, history page | Ownership and 404 tests | RUN handling, `autoRun` |
 | 5 | Alarms, SNS, dashboard | Terraform cleanup, IAM review | Logs, metrics, fault injection, stuck-job recovery |
@@ -258,7 +262,14 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 - **Placeholders like `<model-id>`** must be replaced; PowerShell treats `<` as an operator.
 - **A generic `usage: aws [options]...` error** means part of the command was missing or split. Run one command per line.
 - **Wrong account number from `get-caller-identity`** means you're on your personal profile.
-- **Deploy role "Not authorized to perform sts:AssumeRoleWithWebIdentity":** `github_repo` in `infra/variables.tf` must exactly match the GitHub repository (`BenjaminBHoffman/PromptPilot`), and the workflow must run from `main`.
+- **Deploy role "Not authorized to perform sts:AssumeRoleWithWebIdentity":** GitHub sends an ID-based subject, `repo:BenjaminBHoffman@146292726/PromptPilot@1478295272:ref:refs/heads/main`. `github_repo` in `infra/variables.tf` must match that, and the workflow must run from `main`.
+- **Lambda "image manifest ... media type ... is not supported":** build with `docker buildx build --platform linux/amd64 --provenance=false --sbom=false` (already in `deploy-router.yml`).
+- **Lambda "Source image ... :latest does not exist":** run deploy-router before the full `terraform apply`.
+- **Deploy-frontend `Invalid bucket name ""`:** a GitHub repository variable is missing or was added as a secret.
+- **`https://cognito-idp.<cognito... is not a valid URL`:** `frontend/.env.local` still has placeholders; regenerate it from `terraform output` (see `frontend/README.md`) and restart `npm run dev`.
+- **CI `terraform fmt -check` fails:** run `terraform fmt -recursive` in `infra` and commit.
+- **Terraform "Invalid character" on every line:** the file has non-breaking spaces from a chat app; rewrite it from the repo or a file.
+- **Vite "Current directory is not empty":** make sure you are in `frontend/`, then choose "Ignore files and continue." Never run it in the repo root.
 - **`EntityAlreadyExists` for the GitHub OIDC provider:** the account already has one; `ci.tf` uses a `data` lookup instead of creating it.
 - **Smoke test says outputs not found:** the full `terraform apply` hasn't run yet. Order: targeted apply → deploy-router workflow → full apply → smoke test.
 - **Legacy or gated models** return `ResourceNotFoundException` or `AccessDeniedException`; pick another model from `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table`.

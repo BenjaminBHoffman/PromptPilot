@@ -14,8 +14,11 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 - ✅ All model checks done: Nemotron Nano 9B tested (with `/no_think`), quotas checked (100M tokens per minute on demand for every model we use), prices confirmed on the official pricing page.
 - ✅ Test fixtures, `catalog.json`, `.gitignore`, `.gitattributes`, and docs committed. Ben is signed in; budget alerts use his new email.
 - ✅ Repo skeleton and Phase 1 starter merged (see `docs/PHASE1-GUIDE.md`); Router tests pass in CI.
-- ⏳ Phase 1 deploy in progress: targeted apply done (ECR, deploy role, site bucket, CloudFront); next are the first deploy-router run, the full `terraform apply`, and the smoke test (`scripts/phase1-smoke-test.ps1`).
-- ⏳ Logan signing in.
+- ✅ **Phase 1 deployed and verified:** full stack applied with Terraform; Router deployed by GitHub Actions; smoke test passes 15/15; frontend live on CloudFront and working end to end.
+- ✅ Automatic deploys on: merges to `main` that touch `router/` or `frontend/` deploy themselves.
+- ⏳ Last Phase 1 checks: two-user browser walkthrough on the CloudFront site, and `POST /prompts` without a valid token returns 401.
+- ⏳ Logan signing in to AWS with his own user.
+- ⏭️ **Next: Phase 2, the agent loop (Charlie).**
 
 **Team and ownership**
 
@@ -41,7 +44,9 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 | Model prices (per 1M tokens, in / out) | Nemotron Nano 9B $0.06 / $0.23; Qwen3 Next $0.15 / $1.20; Qwen3 Coder Next $0.50 / $1.20; gpt-oss-120b $0.15 / $0.60; DeepSeek V3.2 $0.62 / $1.85; Kimi K2.5 $0.60 / $3.00 |
 | Backup cheap model | `openai.gpt-oss-20b-1:0` ($0.07 / $0.30), if Nemotron's answers are too weak |
 | Quotas | 100,000,000 tokens per minute on demand for every model we use, so throttling isn't a concern |
-| GitHub repository | `https://github.com/BenjaminBHoffman/PromptPilot` (`github_repo` in `infra/variables.tf` must match exactly) |
+| GitHub repository | `https://github.com/BenjaminBHoffman/PromptPilot` |
+| OIDC subject (`github_repo`) | `BenjaminBHoffman@146292726/PromptPilot@1478295272` (GitHub sends numeric IDs; see Phase 1 lessons) |
+| Get deployed values | From `infra`: `terraform output` (API URL, CloudFront domain, Cognito IDs, bucket, distribution ID, deploy role ARN, queue URL) |
 | GitHub OIDC provider | Already existed in the account; `ci.tf` looks it up rather than creating it. It must list `sts.amazonaws.com` as a client ID. |
 | Local repo path (Charlie) | `C:\Users\kurt_\OneDrive\Documents\School\CS1660\PromptPilot` |
 | Not usable | `meta.llama3-3-70b-instruct` (Legacy), `openai.gpt-6-*` (require an AWS Sales agreement) |
@@ -56,6 +61,17 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 
 - **Reasoning text.** Nemotron Nano 9B writes its thinking first and ends it with `</think>`. Sending `/no_think` as the system prompt turns that off (tested). The Router always sends `/no_think` to Nemotron, and for every model keeps only the text after `</think>` if one appears, since gpt-oss and DeepSeek can also return reasoning.
 - **Output limits.** gpt-oss-120b has a 128,000-token context window and returns at most 16,384 tokens per response, so the Router never sets `maxTokens` above 16,384 for it.
+
+**Phase 1 lessons (all fixed in the repo)**
+
+- **GitHub's OIDC subject uses numeric IDs:** `repo:BenjaminBHoffman@146292726/PromptPilot@1478295272:ref:refs/heads/main`. `github_repo` in `infra/variables.tf` uses that format. A plain `owner/name` subject gives "Not authorized to perform sts:AssumeRoleWithWebIdentity."
+- **The GitHub OIDC provider already existed** in the account, so `ci.tf` looks it up with a `data` block.
+- **Lambda rejects images with attestation manifests.** `deploy-router.yml` builds with `docker buildx build --platform linux/amd64 --provenance=false --sbom=false`.
+- **The Router image must exist before the Lambda:** targeted apply → deploy-router → full apply. The workflow pushes both the SHA and `latest` tags.
+- **SQS's reply to `POST` isn't JSON,** so clients must not parse it. The browser generates the prompt ID itself.
+- **GitHub repository variables, not secrets,** feed the deploy workflows.
+- **Run `terraform fmt -recursive` before committing,** and never paste code from chat apps (they insert non-breaking spaces).
+- **Run Vite only inside `frontend/`.** In the repo root, its "Remove existing files" option would delete the repo.
 
 **Windows tips:** put JSON for AWS CLI arguments in files and pass them as `file://name.json`, created with `Set-Content -Encoding ascii`. Set the profile with `$env:AWS_PROFILE = "promptpilot"` (no `set` in front) in every new PowerShell window. Keep the repo outside OneDrive if you see strange Git errors (OneDrive can lock files in `.git`). Work on branches and merge through pull requests so changes don't collide. Models can be marked legacy at any time; re-check with `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table` before the demo.
 
@@ -224,15 +240,17 @@ Example prompt item after this step:
 
 ### Step 1.8: CI/CD (Charlie)
 
-1. `ci.tf`: ECR repository (keep last 10 images), a lookup of the account's existing GitHub OIDC provider (it already existed, so Terraform reads it instead of creating it), and the deploy role. Trust policy limited to `repo:BenjaminBHoffman/PromptPilot:ref:refs/heads/main`.
-2. `deploy-router.yml`: on push to `main` touching `router/**` → build, tag with git SHA, push to ECR, `aws lambda update-function-code`, `aws lambda wait function-updated`.
+1. `ci.tf`: ECR repository (keep last 10 images), a lookup of the account's existing GitHub OIDC provider (it already existed, so Terraform reads it instead of creating it), and the deploy role. Trust policy limited to `repo:BenjaminBHoffman@146292726/PromptPilot@1478295272:ref:refs/heads/main` (GitHub's ID-based subject format).
+2. `deploy-router.yml`: on push to `main` touching `router/**` → build a single linux/amd64 image (`--provenance=false --sbom=false`, which Lambda requires), tag with git SHA and `latest`, push to ECR, `aws lambda update-function-code`, `aws lambda wait function-updated`. On the very first run it skips the update because the Lambda doesn't exist yet.
 3. `deploy-frontend.yml`: on push to `main` touching `frontend/**` → build, `aws s3 sync`, CloudFront invalidation.
-4. `ci.yml`: on pull requests → lint, unit tests, `docker build`, `terraform fmt -check`, `terraform validate`.
+4. `ci.yml`: on every push and pull request → unit tests, `docker build`, `terraform fmt -check`, `terraform validate`, and the frontend build.
 5. In `routing.tf`, add `lifecycle { ignore_changes = [image_uri] }` to the Router Lambda so CI deploys and Terraform don't fight.
 
-First deploy order: `terraform apply -target=aws_ecr_repository.router` → run `deploy-router` once → `terraform apply`.
+First deploy order (done): targeted apply of ECR and the deploy role → run `deploy-router` once → `terraform apply`. Full steps in `docs/PHASE1-GUIDE.md`.
 
-**Done when:** a new user can sign up, submit a prompt, and see a (hard-coded) recommendation appear in the browser, deployed entirely through Terraform and GitHub Actions.
+**Done when:** a new user can sign up, submit a prompt, and see a (hard-coded) recommendation appear in the browser, deployed entirely through Terraform and GitHub Actions. ✅ Met; remaining checks are listed in the status at the top.
+
+**Verify with:** `scripts/phase1-smoke-test.ps1` (15 checks: auth, happy path, user isolation, a spoofed `userSub` ignored, bad input marked FAILED, duplicates stored once, history order).
 
 ---
 
@@ -488,8 +506,8 @@ Cut in this order, starting with item 1:
 | Week | Logan | Ben | Charlie |
 |---|---|---|---|
 | 0 | Own AWS setup | ✅ AWS setup; repo skeleton | ✅ Done; start Phase 1 |
-| 1 | Cognito, frontend skeleton | DynamoDB, SQS, API Gateway → SQS | Router skeleton |
-| 2 | CloudFront, polling UI | Read Lambda, catalog seed | CI/CD, first deploys |
+| 1 | ✅ Cognito, frontend skeleton | ✅ DynamoDB, SQS, API Gateway → SQS | ✅ Router skeleton |
+| 2 | ✅ CloudFront, polling UI | ✅ Read Lambda, catalog seed | ✅ CI/CD, first deploys |
 | 3 | Agent-steps panel (mocked data) | Help test the agent | Tools, agent loop, fallback, model pick |
 | 4 | Run UI, history page | Ownership and 404 tests | RUN handling, autoRun |
 | 5 | Alarms, SNS, dashboard | Terraform cleanup, IAM review | Logs, metrics, fault injection, stuck jobs |

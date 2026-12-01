@@ -1,5 +1,7 @@
 # Phase 1 Guide: Walking Skeleton
 
+> **Status: done.** Phase 1 is deployed and verified (smoke test 15/15, site live on CloudFront, automatic deploys on). This guide stays as the reference for rebuilding the stack from scratch. Remaining checks: the two-user browser walkthrough and the `POST` 401 check (Step E).
+
 **Goal:** a new user signs up, submits a prompt, and sees a (rule-based) recommendation in the browser, all deployed through Terraform and GitHub Actions.
 
 This starter fills in every Phase 1 piece. Each owner reviews their part before merging.
@@ -23,7 +25,7 @@ This starter fills in every Phase 1 piece. Each owner reviews their part before 
 - **Python 3.12** for the Router tests.
 - **Node 20+** for the frontend (Logan).
 - **AWS profile:** `$env:AWS_PROFILE = "promptpilot"`, then `aws sts get-caller-identity` shows account `261806339870`.
-- **GitHub repo name:** `infra/variables.tf` sets `github_repo = "BenjaminBHoffman/PromptPilot"`. It must match the repository exactly (check with `git remote -v`), or the deploy role won't trust your workflows.
+- **GitHub OIDC subject:** `infra/variables.tf` sets `github_repo = "BenjaminBHoffman@146292726/PromptPilot@1478295272"`. GitHub sends the subject with numeric owner and repository IDs, not just `owner/name`. If the repository is ever moved or recreated, the IDs change; find the new subject by temporarily adding a step that prints the OIDC token's `sub` claim, and update the variable.
 
 ---
 
@@ -61,7 +63,7 @@ Commit the new `infra/.terraform.lock.hcl` so everyone uses the same provider ve
 
 1. Get the role ARN: `terraform output -raw github_deploy_role_arn`
 2. On GitHub: **Settings → Secrets and variables → Actions → Variables → New repository variable**: `AWS_DEPLOY_ROLE_ARN` = that ARN.
-3. **Actions → deploy-router → Run workflow** (on `main`). If it fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity," `github_repo` doesn't match the repository or the run wasn't on `main`. It pushes the image as both the commit SHA and `latest`. The "Update Lambda" step says the function isn't created yet; that's expected.
+3. **Actions → deploy-router → Run workflow** (on `main`). The workflow builds a single linux/amd64 image with `--provenance=false --sbom=false`, because Lambda rejects images with attestation manifests ("media type ... is not supported"). If it fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity," `github_repo` doesn't match the repository or the run wasn't on `main`. It pushes the image as both the commit SHA and `latest`. The "Update Lambda" step says the function isn't created yet; that's expected.
 
 ## Step D: Create everything else
 
@@ -70,7 +72,7 @@ terraform apply
 terraform output
 ```
 
-Then add these repository variables from the outputs, for the frontend workflow:
+Then add these repository **variables** (Settings → Secrets and variables → Actions → **Variables** tab; not Secrets) from the outputs, for the frontend workflow. If one is missing, deploy-frontend fails with `Invalid bucket name ""`:
 
 | Variable | Output |
 |---|---|
@@ -80,7 +82,24 @@ Then add these repository variables from the outputs, for the frontend workflow:
 | `SITE_BUCKET` | `site_bucket` |
 | `CLOUDFRONT_DISTRIBUTION_ID` | `cloudfront_distribution_id` |
 
-## Step E: Verify the API Gateway → SQS mapping (do this before building on it)
+## Step E: Verify the deployed stack
+
+The quick way is the smoke test, from the repo root:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\scripts\phase1-smoke-test.ps1 -UserA "you+a@pitt.edu" -UserB "you+b@pitt.edu" -Password "Smoke-Test-2026!"
+```
+
+It should end with `15 passed, 0 failed`. The password must meet the Cognito policy (8+ characters with upper, lower, number, symbol, no commas). Also confirm writes reject missing or fake tokens; both lines should print `401`:
+
+```powershell
+$api = (terraform output -raw api_url).TrimEnd('/')   # run from infra
+try { Invoke-WebRequest -Method Post -Uri "$api/prompts" -Body "{}" -ContentType "application/json" -UseBasicParsing } catch { [int]$_.Exception.Response.StatusCode }
+try { Invoke-WebRequest -Method Post -Uri "$api/prompts" -Headers @{ Authorization = "Bearer fake.token.here" } -Body "{}" -ContentType "application/json" -UseBasicParsing } catch { [int]$_.Exception.Response.StatusCode }
+```
+
+### Manual version of the key check
 
 This checks the one risky piece: that the caller's Cognito `sub` really reaches the Router as a message attribute. Run from `infra/`:
 
@@ -114,16 +133,17 @@ You should see `status: RECOMMENDED` and a recommendation for `nemotron-nano-9b-
 
 ## Step F: Frontend
 
-Logan follows `frontend/README.md` to create the Vite app, copy in the starter, and run it locally against the deployed API. Then **Actions → deploy-frontend → Run workflow**, and open `https://<cloudfront_domain>`.
+Follow `frontend/README.md`: create the Vite app **inside `frontend/`** (never the repo root), copy in the starter, generate `.env.local` from `terraform output`, and test locally with `npm run dev`. Commit `package-lock.json`, merge, and deploy-frontend runs automatically (or run it from the Actions tab). Open `https://<cloudfront_domain>` from `terraform output -raw cloudfront_domain`.
 
 ## Done when
 
-- [ ] `ci` passes on `main`
-- [ ] Step E shows `hasUserSub: true` and a `RECOMMENDED` prompt
-- [ ] A new user can sign up in the browser (CloudFront URL), submit a prompt, and see the recommendation
-- [ ] A second user's history is empty, and opening the first user's prompt returns "Not found"
+- [x] `ci` passes on `main`
+- [x] Smoke test passes 15/15 (includes `hasUserSub: true`, a `RECOMMENDED` prompt, and user isolation)
+- [x] A new user can sign up in the browser (CloudFront URL), submit a prompt, and see the recommendation
+- [ ] A second user's history is empty in the browser
+- [ ] `POST /prompts` without a valid token returns 401 (Step E)
 
-After that, turn on the push triggers in `deploy-router.yml` and `deploy-frontend.yml` (the commented lines at the top), and Phase 2 (the agent) can start.
+The push triggers in `deploy-router.yml` and `deploy-frontend.yml` are now on, so merges to `main` deploy automatically. Phase 2 (the agent) can start.
 
 ---
 

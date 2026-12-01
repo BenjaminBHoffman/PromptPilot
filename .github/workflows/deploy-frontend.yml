@@ -1,12 +1,13 @@
 name: deploy-frontend
 
-# Manual only until the site bucket and CloudFront distribution exist (frontend.tf).
-# Then add:
-#   push:
-#     branches: [main]
-#     paths: ["frontend/**"]
+# Deploys on every merge to main that changes the frontend, or manually.
+# Needs repository *variables* (not secrets): AWS_DEPLOY_ROLE_ARN, API_URL,
+# COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, SITE_BUCKET, CLOUDFRONT_DISTRIBUTION_ID.
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["frontend/**"]
 
 permissions:
   id-token: write

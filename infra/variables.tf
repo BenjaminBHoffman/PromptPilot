@@ -36,5 +36,5 @@ variable "fault_inject" {
 variable "github_repo" {
   description = "GitHub repository allowed to deploy, as owner/name."
   type        = string
-  default     = "BenjaminBHoffman/CS1660_Final_Project"
+  default     = "BenjaminBHoffman/PromptPilot"
 }

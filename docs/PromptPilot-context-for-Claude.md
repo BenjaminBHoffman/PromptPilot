@@ -32,7 +32,7 @@ A web app where an **AI agent picks the right model for a prompt**. A user signs
 | Ben Hoffman | `ben` | API Gateway, read Lambda, DynamoDB data model, Terraform |
 | Charlie Mattern | `charlie` | Router agent (Bedrock, tools, agent loop), CI/CD; set up the AWS account |
 
-Repository: `https://github.com/BenjaminBHoffman/CS1660_Final_Project`
+Repository: `https://github.com/BenjaminBHoffman/PromptPilot` (the deploy role trusts only this exact name on `main`)
 
 ## Decisions
 
@@ -208,8 +208,9 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 **Open in Phase 0:**
 
 - [ ] Logan: finish AWS setup (below).
-- [ ] Ben: push the repo skeleton (missing folders and empty files) on a branch and merge through a pull request.
-- Charlie's Phase 0 work is done; he's starting Phase 1 (Router skeleton, CI/CD).
+- Repo skeleton and the Phase 1 starter are merged.
+
+**Phase 1 in progress:** targeted apply done (ECR, deploy role, site bucket, CloudFront). Next: first deploy-router run, full `terraform apply`, smoke test (`scripts/phase1-smoke-test.ps1`), then Logan deploys the frontend. Follow `docs/PHASE1-GUIDE.md`.
 
 ## Phases and who does what
 
@@ -257,6 +258,9 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 - **Placeholders like `<model-id>`** must be replaced; PowerShell treats `<` as an operator.
 - **A generic `usage: aws [options]...` error** means part of the command was missing or split. Run one command per line.
 - **Wrong account number from `get-caller-identity`** means you're on your personal profile.
+- **Deploy role "Not authorized to perform sts:AssumeRoleWithWebIdentity":** `github_repo` in `infra/variables.tf` must exactly match the GitHub repository (`BenjaminBHoffman/PromptPilot`), and the workflow must run from `main`.
+- **`EntityAlreadyExists` for the GitHub OIDC provider:** the account already has one; `ci.tf` uses a `data` lookup instead of creating it.
+- **Smoke test says outputs not found:** the full `terraform apply` hasn't run yet. Order: targeted apply → deploy-router workflow → full apply → smoke test.
 - **Legacy or gated models** return `ResourceNotFoundException` or `AccessDeniedException`; pick another model from `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table`.
 - **OneDrive and Git:** OneDrive can lock or duplicate files inside `.git`. If Git acts strangely, move the repo outside OneDrive (for example `C:\dev\PromptPilot`).
 - **Avoid collisions:** work on a branch (`git switch -c yourname/topic`) and merge through a pull request. If a push is rejected, run `git pull --rebase origin main`, then push again.

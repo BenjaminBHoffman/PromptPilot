@@ -23,7 +23,7 @@ This starter fills in every Phase 1 piece. Each owner reviews their part before 
 - **Python 3.12** for the Router tests.
 - **Node 20+** for the frontend (Logan).
 - **AWS profile:** `$env:AWS_PROFILE = "promptpilot"`, then `aws sts get-caller-identity` shows account `261806339870`.
-- **GitHub repo name:** `infra/variables.tf` sets `github_repo = "BenjaminBHoffman/CS1660_Final_Project"`. If your GitHub repository has a different owner or name, change it, or the deploy role won't trust your workflows.
+- **GitHub repo name:** `infra/variables.tf` sets `github_repo = "BenjaminBHoffman/PromptPilot"`. It must match the repository exactly (check with `git remote -v`), or the deploy role won't trust your workflows.
 
 ---
 
@@ -51,17 +51,17 @@ terraform init
 terraform apply -target="aws_ecr_lifecycle_policy.router" -target="aws_iam_role_policy.github_deploy"
 ```
 
-This creates ECR, the GitHub OIDC provider, and the deploy role. Because the deploy role can write to the site bucket and invalidate CloudFront, it also creates those two, which takes about 5–15 minutes for CloudFront.
+This creates ECR and the deploy role, and looks up the account's existing GitHub OIDC provider. Because the deploy role can write to the site bucket and invalidate CloudFront, it also creates those two, which takes about 5–15 minutes for CloudFront.
 
 Commit the new `infra/.terraform.lock.hcl` so everyone uses the same provider versions.
 
-> **If you get `EntityAlreadyExists` for the OIDC provider,** the account already has one. Replace the `aws_iam_openid_connect_provider` resource in `ci.tf` with a `data "aws_iam_openid_connect_provider"` lookup on the same URL, and update the reference in `github_assume`.
+> **The OIDC provider already existed in our account,** so `ci.tf` looks it up with a `data` block instead of creating it. It must list `sts.amazonaws.com` as a client ID; check with `aws iam get-open-id-connect-provider --open-id-connect-provider-arn arn:aws:iam::261806339870:oidc-provider/token.actions.githubusercontent.com --query ClientIDList`.
 
 ## Step C: Push the first Router image
 
 1. Get the role ARN: `terraform output -raw github_deploy_role_arn`
 2. On GitHub: **Settings → Secrets and variables → Actions → Variables → New repository variable**: `AWS_DEPLOY_ROLE_ARN` = that ARN.
-3. **Actions → deploy-router → Run workflow** (on `main`). It pushes the image as both the commit SHA and `latest`. The "Update Lambda" step says the function isn't created yet; that's expected.
+3. **Actions → deploy-router → Run workflow** (on `main`). If it fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity," `github_repo` doesn't match the repository or the run wasn't on `main`. It pushes the image as both the commit SHA and `latest`. The "Update Lambda" step says the function isn't created yet; that's expected.
 
 ## Step D: Create everything else
 

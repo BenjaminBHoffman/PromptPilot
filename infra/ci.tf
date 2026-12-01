@@ -12,7 +12,7 @@ resource "aws_ecr_repository" "router" {
 
 resource "aws_ecr_lifecycle_policy" "router" {
   repository = aws_ecr_repository.router.name
-  policy = jsonencode({
+  policy     = jsonencode({
     rules = [{
       rulePriority = 1
       description  = "Keep the last 10 images"
@@ -26,8 +26,8 @@ resource "aws_ecr_lifecycle_policy" "router" {
   })
 }
 
-# If the account already has a GitHub OIDC provider (for example from a class
-# assignment), delete this resource and use a data "aws_iam_openid_connect_provider" instead.
+# The account already has a GitHub OIDC provider (shared with other projects),
+# so look it up instead of creating it. Terraform won't delete it on destroy.
 data "aws_iam_openid_connect_provider" "github" {
   url = "https://token.actions.githubusercontent.com"
 }

@@ -13,7 +13,9 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 - ✅ Bedrock access confirmed; catalog and agent models verified with real calls; prices researched.
 - ✅ All model checks done: Nemotron Nano 9B tested (with `/no_think`), quotas checked (100M tokens per minute on demand for every model we use), prices confirmed on the official pricing page.
 - ✅ Test fixtures, `catalog.json`, `.gitignore`, `.gitattributes`, and docs committed. Ben is signed in; budget alerts use his new email.
-- ⏳ Logan signing in, and Ben's repo skeleton. Charlie can start Phase 1 now.
+- ✅ Repo skeleton and Phase 1 starter merged (see `docs/PHASE1-GUIDE.md`); Router tests pass in CI.
+- ⏳ Phase 1 deploy in progress: targeted apply done (ECR, deploy role, site bucket, CloudFront); next are the first deploy-router run, the full `terraform apply`, and the smoke test (`scripts/phase1-smoke-test.ps1`).
+- ⏳ Logan signing in.
 
 **Team and ownership**
 
@@ -39,6 +41,8 @@ A step-by-step build plan for the PromptPilot MVP (RFC 0001), including the revi
 | Model prices (per 1M tokens, in / out) | Nemotron Nano 9B $0.06 / $0.23; Qwen3 Next $0.15 / $1.20; Qwen3 Coder Next $0.50 / $1.20; gpt-oss-120b $0.15 / $0.60; DeepSeek V3.2 $0.62 / $1.85; Kimi K2.5 $0.60 / $3.00 |
 | Backup cheap model | `openai.gpt-oss-20b-1:0` ($0.07 / $0.30), if Nemotron's answers are too weak |
 | Quotas | 100,000,000 tokens per minute on demand for every model we use, so throttling isn't a concern |
+| GitHub repository | `https://github.com/BenjaminBHoffman/PromptPilot` (`github_repo` in `infra/variables.tf` must match exactly) |
+| GitHub OIDC provider | Already existed in the account; `ci.tf` looks it up rather than creating it. It must list `sts.amazonaws.com` as a client ID. |
 | Local repo path (Charlie) | `C:\Users\kurt_\OneDrive\Documents\School\CS1660\PromptPilot` |
 | Not usable | `meta.llama3-3-70b-instruct` (Legacy), `openai.gpt-6-*` (require an AWS Sales agreement) |
 
@@ -220,7 +224,7 @@ Example prompt item after this step:
 
 ### Step 1.8: CI/CD (Charlie)
 
-1. `ci.tf`: ECR repository (keep last 10 images), GitHub OIDC provider, deploy role. Trust policy limited to `repo:BenjaminBHoffman/CS1660_Final_Project:ref:refs/heads/main`.
+1. `ci.tf`: ECR repository (keep last 10 images), a lookup of the account's existing GitHub OIDC provider (it already existed, so Terraform reads it instead of creating it), and the deploy role. Trust policy limited to `repo:BenjaminBHoffman/PromptPilot:ref:refs/heads/main`.
 2. `deploy-router.yml`: on push to `main` touching `router/**` → build, tag with git SHA, push to ECR, `aws lambda update-function-code`, `aws lambda wait function-updated`.
 3. `deploy-frontend.yml`: on push to `main` touching `frontend/**` → build, `aws s3 sync`, CloudFront invalidation.
 4. `ci.yml`: on pull requests → lint, unit tests, `docker build`, `terraform fmt -check`, `terraform validate`.

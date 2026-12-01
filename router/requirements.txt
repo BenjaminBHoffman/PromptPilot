@@ -1,0 +1,2 @@
+# Runtime dependencies for the Router Lambda.
+# boto3 is included in the Lambda base image; pin it here once we need a specific version.

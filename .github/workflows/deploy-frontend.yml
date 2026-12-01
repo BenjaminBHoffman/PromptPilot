@@ -1,0 +1,45 @@
+name: deploy-frontend
+
+# Manual only until the site bucket and CloudFront distribution exist (frontend.tf).
+# Then add:
+#   push:
+#     branches: [main]
+#     paths: ["frontend/**"]
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Build
+        env:
+          VITE_API_URL: ${{ vars.API_URL }}
+          VITE_USER_POOL_ID: ${{ vars.COGNITO_USER_POOL_ID }}
+          VITE_USER_POOL_CLIENT_ID: ${{ vars.COGNITO_CLIENT_ID }}
+        run: |
+          npm ci
+          npm run build
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - name: Upload and invalidate
+        run: |
+          aws s3 sync dist "s3://${{ vars.SITE_BUCKET }}" --delete
+          aws cloudfront create-invalidation --distribution-id "${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}" --paths "/index.html"

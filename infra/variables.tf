@@ -1,0 +1,34 @@
+variable "region" {
+  description = "AWS region for every resource."
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "project" {
+  description = "Name prefix for resources."
+  type        = string
+  default     = "promptpilot"
+}
+
+variable "router_model_id" {
+  description = "Bedrock model ID the router agent runs on."
+  type        = string
+  default     = "qwen.qwen3-next-80b-a3b"
+}
+
+variable "alert_emails" {
+  description = "Email addresses subscribed to the alarm SNS topic. Set in a git-ignored terraform.tfvars."
+  type        = list(string)
+  default     = []
+}
+
+variable "fault_inject" {
+  description = "Dev-only fault injection for the Router: off, throw, or bad_model."
+  type        = string
+  default     = "off"
+
+  validation {
+    condition     = contains(["off", "throw", "bad_model"], var.fault_inject)
+    error_message = "fault_inject must be off, throw, or bad_model."
+  }
+}

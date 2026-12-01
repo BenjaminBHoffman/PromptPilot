@@ -33,13 +33,20 @@ jobs:
 
       - name: Build and push image
         env:
-          IMAGE: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+          REPO: ${{ steps.ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}
         run: |
-          docker build -t "$IMAGE" router
-          docker push "$IMAGE"
-          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          docker build -t "$REPO:${{ github.sha }}" -t "$REPO:latest" router
+          docker push "$REPO:${{ github.sha }}"
+          docker push "$REPO:latest"
+          echo "IMAGE=$REPO:${{ github.sha }}" >> "$GITHUB_ENV"
 
+      # On the very first run the Lambda doesn't exist yet: Terraform creates it
+      # from the "latest" tag pushed above, so this step just skips.
       - name: Update Lambda
         run: |
-          aws lambda update-function-code --function-name "$FUNCTION_NAME" --image-uri "$IMAGE"
-          aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+          if aws lambda get-function --function-name "$FUNCTION_NAME" > /dev/null 2>&1; then
+            aws lambda update-function-code --function-name "$FUNCTION_NAME" --image-uri "$IMAGE"
+            aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+          else
+            echo "Function $FUNCTION_NAME not created yet; run terraform apply next."
+          fi

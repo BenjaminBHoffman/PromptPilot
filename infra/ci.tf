@@ -12,7 +12,7 @@ resource "aws_ecr_repository" "router" {
 
 resource "aws_ecr_lifecycle_policy" "router" {
   repository = aws_ecr_repository.router.name
-  policy     = jsonencode({
+  policy = jsonencode({
     rules = [{
       rulePriority = 1
       description  = "Keep the last 10 images"

@@ -1,0 +1,18 @@
+{
+  "Records": [
+    {
+      "messageId": "11111111-2222-3333-4444-555555555555",
+      "receiptHandle": "test-receipt-handle",
+      "body": "{\"promptId\": \"01JD8X4K9QZ7Y6W5V4T3S2R1P0\", \"text\": \"Summarize this paragraph in two sentences.\", \"preference\": \"cheapest\", \"autoRun\": false}",
+      "attributes": {
+        "ApproximateReceiveCount": "1"
+      },
+      "messageAttributes": {
+        "type": {"stringValue": "ROUTE", "dataType": "String"},
+        "userSub": {"stringValue": "user-sub-aaaa", "dataType": "String"}
+      },
+      "eventSource": "aws:sqs",
+      "awsRegion": "us-east-1"
+    }
+  ]
+}

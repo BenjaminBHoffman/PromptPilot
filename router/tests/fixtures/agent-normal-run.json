@@ -1,0 +1,114 @@
+[
+  {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "reasoningContent": {
+              "reasoningText": {
+                "text": "We need to recommend a model for summarization. Category likely \"summarize\". Need cheapest model that can do summarization well. First get candidate models."
+              }
+            }
+          },
+          {
+            "toolUse": {
+              "toolUseId": "tooluse_2qW0TMfTZclFCCajdxXJYM",
+              "name": "get_candidate_models",
+              "input": {}
+            }
+          }
+        ]
+      }
+    },
+    "stopReason": "tool_use",
+    "usage": {
+      "inputTokens": 431,
+      "outputTokens": 53,
+      "totalTokens": 484
+    },
+    "metrics": {
+      "latencyMs": 531
+    }
+  },
+  {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "reasoningContent": {
+              "reasoningText": {
+                "text": "We have candidate models. Need cheapest that can summarize well. Summarization is a simple task; the Nemotron Nano 9B is cheap (0.06 in, 0.23 out). Likely sufficient. Could also consider gpt-oss-120b but more expensive. So choose nemotron-nano-9b-v2.\n\nWe need to estimate cost for each model."
+              }
+            }
+          },
+          {
+            "toolUse": {
+              "toolUseId": "tooluse_ewcWzsC4qltJH9jbN76iMD",
+              "name": "estimate_cost",
+              "input": {
+                "model_ids": [
+                  "deepseek-v3.2",
+                  "gpt-oss-120b",
+                  "nemotron-nano-9b-v2",
+                  "qwen3-coder-next",
+                  "qwen3-next-80b"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    "stopReason": "tool_use",
+    "usage": {
+      "inputTokens": 923,
+      "outputTokens": 145,
+      "totalTokens": 1068
+    },
+    "metrics": {
+      "latencyMs": 949
+    }
+  },
+  {
+    "output": {
+      "message": {
+        "role": "assistant",
+        "content": [
+          {
+            "reasoningContent": {
+              "reasoningText": {
+                "text": "We have cost estimates. Cheapest is nemotron-nano-9b-v2 at $0.00007. It can handle summarization. Provide recommendation with alternatives: gpt-oss-120b and qwen3-next-80b maybe. Category \"summarize\"."
+              }
+            }
+          },
+          {
+            "toolUse": {
+              "toolUseId": "tooluse_bkh0RJ1VGh7G6Q0i1kkrNd",
+              "name": "submit_recommendation",
+              "input": {
+                "model_id": "nemotron-nano-9b-v2",
+                "reason": "Cheapest model with good summarization ability for short tasks.",
+                "alternatives": [
+                  "gpt-oss-120b",
+                  "qwen3-next-80b"
+                ],
+                "category": "summarize"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "stopReason": "tool_use",
+    "usage": {
+      "inputTokens": 1232,
+      "outputTokens": 145,
+      "totalTokens": 1377
+    },
+    "metrics": {
+      "latencyMs": 706
+    }
+  }
+]

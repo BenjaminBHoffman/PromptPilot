@@ -1,3 +1,4 @@
+import copy
 import json
 import os
 import pathlib
@@ -19,12 +20,44 @@ def aws_env(monkeypatch):
     monkeypatch.delenv("FAULT_INJECT", raising=False)
 
 
+class FakeBedrock:
+    """Stands in for bedrock-runtime. Replays `responses` in order, then
+    replies in plain text, which sends the agent to the rule-based fallback."""
+
+    def __init__(self):
+        self.responses = []
+        self.calls = []
+
+    def converse(self, **kwargs):
+        self.calls.append(copy.deepcopy(kwargs))  # what was sent at this step
+        if self.responses:
+            return self.responses.pop(0)
+        return {
+            "output": {
+                "message": {"role": "assistant", "content": [{"text": "No tool call."}]}
+            },
+            "stopReason": "end_turn",
+        }
+
+
+@pytest.fixture(autouse=True)
+def bedrock(monkeypatch):
+    """No test calls real Bedrock. Step 2.5 adds recorded responses."""
+    from app import agent
+
+    fake = FakeBedrock()
+    monkeypatch.setattr(agent, "_bedrock", fake)
+    return fake
+
+
 @pytest.fixture
 def table():
     with mock_aws():
-        from app import handler
+        from app import handler, tools
 
         handler._table = None
+        tools._table = None
+        tools._catalog = None
         ddb = boto3.resource("dynamodb", region_name="us-east-1")
         t = ddb.create_table(
             TableName="promptpilot-test",
@@ -40,6 +73,8 @@ def table():
         )
         yield t
         handler._table = None
+        tools._table = None
+        tools._catalog = None
 
 
 @pytest.fixture

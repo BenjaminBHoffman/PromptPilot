@@ -6,10 +6,12 @@ API Gateway, carry the trusted values:
   userSub  the caller's Cognito sub (never trust a userSub in the body)
   promptId RUN only, from the URL path
 
-ROUTE (Phase 1): validate, create the prompt item, save a rule-based
-recommendation. The agent loop replaces the rule in Phase 2.
+ROUTE: validate, create the prompt item, run the agent (Phase 2), and save
+its recommendation and trace. The agent falls back to the rule-based
+recommendation if it hits the step cap or submits invalid output twice.
 RUN: Phase 3.
 """
+
 import json
 import logging
 import os
@@ -19,7 +21,7 @@ from datetime import datetime, timezone
 import boto3
 from botocore.exceptions import ClientError
 
-from app import fallback
+from app import agent, fallback
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -67,7 +69,12 @@ def attribute(record, name):
 def handle_record(record):
     msg_type = attribute(record, "type")
     user_sub = attribute(record, "userSub")
-    log(event="received", messageId=record.get("messageId"), type=msg_type, hasUserSub=bool(user_sub))
+    log(
+        event="received",
+        messageId=record.get("messageId"),
+        type=msg_type,
+        hasUserSub=bool(user_sub),
+    )
 
     if not user_sub:
         log(event="dropped", reason="missing userSub attribute")
@@ -118,30 +125,31 @@ def handle_route(record, user_sub):
 
     key = {"PK": f"USER#{user_sub}", "SK": f"PROMPT#{prompt_id}"}
     timestamp = now()
+    item = {
+        **key,
+        "text": body["text"],
+        "preference": body["preference"],
+        "autoRun": body.get("autoRun", False),
+        "status": "ROUTING",
+        "agentTrace": [],
+        "createdAt": timestamp,
+        "updatedAt": timestamp,
+    }
     try:
-        table().put_item(
-            Item={
-                **key,
-                "text": body["text"],
-                "preference": body["preference"],
-                "autoRun": body.get("autoRun", False),
-                "status": "ROUTING",
-                "agentTrace": [],
-                "createdAt": timestamp,
-                "updatedAt": timestamp,
-            },
-            ConditionExpression="attribute_not_exists(SK)",
-        )
+        table().put_item(Item=item, ConditionExpression="attribute_not_exists(SK)")
     except ClientError as err:
         if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
             log(event="duplicate", promptId=prompt_id)
             return
         raise
 
-    recommendation = fallback.recommend(body["preference"], body["text"])
+    recommendation, trace, used_fallback = agent.run_agent(item, user_sub)
     table().update_item(
         Key=key,
-        UpdateExpression="SET #s = :done, recommendation = :rec, category = :cat, usedFallback = :fb, updatedAt = :t",
+        UpdateExpression=(
+            "SET #s = :done, recommendation = :rec, category = :cat,"
+            " agentTrace = :trace, usedFallback = :fb, updatedAt = :t"
+        ),
         ConditionExpression="#s = :routing",
         ExpressionAttributeNames={"#s": "status"},
         ExpressionAttributeValues={
@@ -149,11 +157,18 @@ def handle_route(record, user_sub):
             ":routing": "ROUTING",
             ":rec": recommendation,
             ":cat": recommendation["category"],
-            ":fb": True,
+            ":trace": trace,
+            ":fb": used_fallback,
             ":t": now(),
         },
     )
-    log(event="recommended", promptId=prompt_id, modelId=recommendation["modelId"], usedFallback=True)
+    log(
+        event="recommended",
+        promptId=prompt_id,
+        modelId=recommendation["modelId"],
+        usedFallback=used_fallback,
+        agentSteps=len(trace),
+    )
 
 
 def put_failed_prompt(user_sub, prompt_id, error):

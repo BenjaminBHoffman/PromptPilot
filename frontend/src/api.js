@@ -32,8 +32,29 @@ export async function getPrompt(promptId) {
   return res.json();
 }
 
-export async function listPrompts() {
-  const res = await fetch(`${API_URL}/prompts`, { headers: await authHeaders() });
+// One page of history, newest first: { prompts, nextToken }. Pass nextToken for the next page.
+export async function listPrompts(nextToken) {
+  const query = nextToken ? `?nextToken=${encodeURIComponent(nextToken)}` : "";
+  const res = await fetch(`${API_URL}/prompts${query}`, { headers: await authHeaders() });
   if (!res.ok) throw new Error(`History failed: ${res.status}`);
-  return (await res.json()).prompts;
+  return res.json();
+}
+
+export async function listModels() {
+  const res = await fetch(`${API_URL}/models`, { headers: await authHeaders() });
+  if (!res.ok) throw new Error(`Models failed: ${res.status}`);
+  return (await res.json()).models;
+}
+
+// Like submitPrompt: the reply is SQS's, so we make the runId here.
+// Without a modelId the Router runs the recommended model.
+export async function startRun(promptId, modelId) {
+  const runId = ulid();
+  const res = await fetch(`${API_URL}/prompts/${promptId}/runs`, {
+    method: "POST",
+    headers: await authHeaders(),
+    body: JSON.stringify(modelId ? { runId, modelId } : { runId }),
+  });
+  if (!res.ok) throw new Error(`Run failed: ${res.status}`);
+  return runId;
 }

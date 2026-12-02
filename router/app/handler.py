@@ -29,7 +29,7 @@ from decimal import Decimal
 import boto3
 from botocore.exceptions import ClientError
 
-from app import agent, fallback
+from app import agent, fallback, tools
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -155,6 +155,12 @@ def handle_route(record, user_sub):
         raise
 
     recommendation, trace, used_fallback = agent.run_agent(item, user_sub)
+    # Estimated cost for the recommendation card, from the same tool the agent uses.
+    estimate = tools.estimate_cost(
+        {"model_ids": [recommendation["modelId"]]}, item, user_sub
+    )["estimates"][0]
+    if "estimated_cost_usd" in estimate:
+        recommendation["estimatedCostUsd"] = Decimal(str(estimate["estimated_cost_usd"]))
     table().update_item(
         Key=key,
         UpdateExpression=(

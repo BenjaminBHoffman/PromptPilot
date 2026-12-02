@@ -90,7 +90,7 @@ Prices are confirmed on the official Bedrock pricing page. Context windows are s
 - Nemotron Nano 9B is a reasoning model: it writes its thinking, ends it with `</think>`, then answers. Sending `/no_think` as the system prompt turns that off (tested). The Router always sends `/no_think` to Nemotron and, for every model, keeps only the text after `</think>` if one appears (gpt-oss and DeepSeek can also return reasoning).
 - gpt-oss-120b returns at most 16,384 tokens per response; never set `maxTokens` above that for it.
 
-**Agent model:** default `qwen.qwen3-next-80b-a3b`; backups `openai.gpt-oss-120b-1:0` and `moonshotai.kimi-k2.5` ($0.60 / $3.00, not in catalog, so it needs its own IAM ARN if chosen). All three passed a single-tool Converse test (`stopReason: tool_use`). Final pick comes from the 20-prompt comparison in Phase 2.
+**Agent model:** `openai.gpt-oss-120b-1:0`, picked by the 20-prompt comparison in Phase 2 (results in `docs/agent-model-eval.txt`): 0/20 fallbacks, about 3 steps and 3 seconds, about $0.0007 per recommendation. The other candidates were `qwen.qwen3-next-80b-a3b` (the old default; 7/20 fallbacks) and `moonshotai.kimi-k2.5` (0/20 fallbacks at about 3× the cost; $0.60 / $3.00, not in catalog, so it needs its own IAM ARN if chosen). All three passed a single-tool Converse test (`stopReason: tool_use`).
 
 **Not usable:** `meta.llama3-3-70b-instruct` (marked Legacy) and the proprietary `openai.gpt-6-*` models (require an AWS Sales agreement). Models can go legacy at any time; the catalog is data, so a swap is a one-line change.
 
@@ -201,7 +201,7 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 
 ---
 
-## Status (as of 2026-11-30)
+## Status (as of 2026-12-02)
 
 **Done:** proposal submitted; AWS account, IAM users, group, budget (with Ben's new email), and state bucket created; MFA on for root and `charlie`; Ben signed in; Bedrock access, all models, quotas, and prices verified; Nemotron `/no_think` tested; test fixtures, `catalog.json`, `.gitignore`, `.gitattributes`, and docs committed.
 
@@ -212,7 +212,16 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 
 **Phase 1 deployed and verified:** the whole stack is applied with Terraform, the Router deploys through GitHub Actions, the smoke test passes 15/15, and the frontend is live on CloudFront and works end to end. Merges to `main` that touch `router/` or `frontend/` deploy automatically. Remaining Phase 1 checks: the two-user browser walkthrough and confirming `POST /prompts` without a valid token returns 401.
 
-**Next: Phase 2, the agent loop (Charlie).** The Router currently uses `router/app/fallback.py` rules; Phase 2 adds `agent.py` and `tools.py` with Bedrock Converse tool use.
+**Phase 2 done (Ben):** `tools.py` has the four tools, `agent.py` runs the Converse loop (6 steps, one retry on an invalid submission, a nudge when the model replies in plain text, then the rule-based fallback), and `fallback.py` follows the plan's rule table. Live prompts get agent recommendations with a trace and `usedFallback: false`. The agent model is now `openai.gpt-oss-120b-1:0` (see "Agent model" above). CI replays a recorded gpt-oss-120b run (`router/tests/fixtures/agent-normal-run.json`, made with `scripts/record_agent_fixture.py`) in `router/tests/test_agent.py`; 18 tests pass.
+
+**Phase 3 (Ben):**
+
+- **Step 3.1, deployed and verified live:** RUN messages (ownership check, ready check, run item, Converse call, then response, tokens, latency, and cost) and `autoRun`. The RUN body is `{"runId": "<ULID>", "modelId": "<optional catalog id>"}`; without `modelId`, the recommended model runs.
+- **Step 3.2, written:** recommendation card (using `estimatedCostUsd`, which the Router now stores on each recommendation), agent steps panel, run buttons and results, and paged history. Still to check on the live site: Phase 3's "Done when" (submit, see the steps, run on the recommendation and on an override, then find it all in history after signing out and back in).
+
+**Known gaps:** a Bedrock throttling or 5xx error leaves a prompt in `ROUTING` or a run in `RUNNING` until Step 4.1's stuck-job recovery. There are no RUN ownership tests in the repo yet (Week 4). Two smoke-test checks expect the old hard-coded rules (cheapest → Nemotron, coding → Qwen3 Coder), so they're informational now.
+
+**Next: Phase 4, reliability and observability,** starting with Step 4.1, stuck-job recovery.
 
 **Deployed values:** run `terraform output` in `infra` (API URL, CloudFront domain, Cognito IDs, site bucket, distribution ID, deploy role ARN, queue URL). The GitHub repository has these as Actions *variables*: `AWS_DEPLOY_ROLE_ARN`, `API_URL`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `SITE_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`.
 
@@ -223,8 +232,8 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 | 0 | Finish AWS setup | ✅ AWS setup; repo skeleton | ✅ Done; start Phase 1 |
 | 1 | ✅ Cognito; frontend skeleton | ✅ DynamoDB, SQS + DLQ, API Gateway → SQS | ✅ Router skeleton (rule-based recommendation) |
 | 2 | ✅ CloudFront; polling UI | ✅ Read Lambda; catalog seed | ✅ CI/CD and first deploys |
-| 3 | Agent-steps panel (mock data) | Help test the agent | Tools, agent loop, fallback, agent-model pick |
-| 4 | Run UI, history page | Ownership and 404 tests | RUN handling, `autoRun` |
+| 3 | Agent-steps panel: built by Ben in Step 3.2 | ✅ Help test the agent | ✅ Tools, agent loop, fallback, agent-model pick (Ben) |
+| 4 | Run UI, history page: built by Ben in Step 3.2 | Ownership and 404 tests | ✅ RUN handling, `autoRun` (Ben) |
 | 5 | Alarms, SNS, dashboard | Terraform cleanup, IAM review | Logs, metrics, fault injection, stuck-job recovery |
 | 6 | Demo recording | README | Security checklist, final fixes |
 

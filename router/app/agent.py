@@ -12,7 +12,7 @@ import boto3
 from app import fallback, tools
 
 MAX_STEPS = 6
-ROUTER_MODEL_ID = os.environ.get("ROUTER_MODEL_ID", "qwen.qwen3-next-80b-a3b")
+ROUTER_MODEL_ID = os.environ.get("ROUTER_MODEL_ID", "openai.gpt-oss-120b-1:0")
 
 # Keys match fallback.RULES, which is the list the handler validates against.
 PREFERENCE_GOALS = {
@@ -159,9 +159,11 @@ def summarize(name, output):
         return f"{len(output['models'])} models"
     if name == "estimate_cost":
         return ", ".join(
-            f"{e['model_id']} ${e['estimated_cost_usd']:.6f}"
-            if "estimated_cost_usd" in e
-            else f"{e['model_id']} unknown"
+            (
+                f"{e['model_id']} ${e['estimated_cost_usd']:.6f}"
+                if "estimated_cost_usd" in e
+                else f"{e['model_id']} unknown"
+            )
             for e in output["estimates"]
         )
     return f"{len(output['recent_prompts'])} recent prompts"

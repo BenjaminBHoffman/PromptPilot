@@ -13,7 +13,7 @@ variable "project" {
 variable "router_model_id" {
   description = "Bedrock model ID the router agent runs on."
   type        = string
-  default     = "qwen.qwen3-next-80b-a3b"
+  default     = "openai.gpt-oss-120b-1:0"
 }
 
 variable "alert_emails" {

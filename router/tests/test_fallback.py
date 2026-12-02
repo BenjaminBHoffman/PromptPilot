@@ -5,9 +5,9 @@ def test_cheapest_short_prompt_uses_nemotron():
     assert fallback.recommend("cheapest", "Say hi")["modelId"] == fallback.NEMOTRON
 
 
-def test_coding_prompt_uses_coder_model():
+def test_balanced_coding_prompt_uses_largest_model():
     rec = fallback.recommend("balanced", "Why does this python function throw an error?")
-    assert rec["modelId"] == fallback.QWEN_CODER
+    assert rec["modelId"] == fallback.DEEPSEEK
     assert rec["category"] == "coding"
 
 

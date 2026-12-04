@@ -66,7 +66,15 @@ def list_prompts(sub, next_token):
             start = json.loads(base64.urlsafe_b64decode(next_token.encode()))
         except ValueError:
             return response(400, {"error": "invalid nextToken"})
-        if start.get("PK") != f"USER#{sub}":  # tokens only work for their owner
+        # Tokens only work for their owner, and must be a real key: anything
+        # else would reach DynamoDB and come back as a 500 (Step 5.1).
+        if (
+            not isinstance(start, dict)
+            or set(start) != {"PK", "SK"}
+            or start["PK"] != f"USER#{sub}"
+            or not isinstance(start["SK"], str)
+            or not start["SK"].startswith("PROMPT#")
+        ):
             return response(400, {"error": "invalid nextToken"})
         args["ExclusiveStartKey"] = start
 

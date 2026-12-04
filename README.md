@@ -22,10 +22,10 @@ CS 1660/2060 Final Project, University of Pittsburgh.
 |---|---|---|---|
 | 0: Setup | Charlie | AWS account, IAM users and MFA, budget alert, Terraform state bucket; Bedrock access and model verification; model catalog with official prices; repository skeleton | Complete |
 | 1: Walking skeleton | Charlie | All core infrastructure in Terraform; API Gateway → SQS write path; Router and read Lambdas with tests; Cognito sign-in; S3 + CloudFront site; GitHub Actions CI/CD with OIDC; end-to-end smoke test (15/15 passing) | Complete |
-| 2: The agent | Ben | Bedrock Converse tool-use loop with four tools, step cap, schema validation, rule-based fallback; agent-model comparison; tests replaying recorded Bedrock responses | Planned |
-| 3: Runs and history | Ben | RUN handling with ownership checks, running prompts on the chosen model, `autoRun`; agent-steps panel, run results, and history in the UI | Planned |
-| 4: Reliability and observability | Logan | Stuck-job recovery, structured logs, custom metrics, CloudWatch alarms and dashboard, SNS email alerts, fault injection for the demo | Planned |
-| 5: Security, docs, demo | Logan | Security checklist, final documentation, recorded demo | Planned |
+| 2: The agent | Ben | Bedrock Converse tool-use loop with four tools, step cap, schema validation, rule-based fallback; agent-model comparison; tests replaying recorded Bedrock responses | Complete |
+| 3: Runs and history | Ben | RUN handling with ownership checks, running prompts on the chosen model, `autoRun`; agent-steps panel, run results, and history in the UI | Complete |
+| 4: Reliability and observability | Logan | Retries in seconds, stuck-job recovery, and FAILED after the third attempt; structured logs; custom metrics; five CloudWatch alarms and a dashboard; SNS email alerts; fault injection for the demo | Complete |
+| 5: Security, docs, demo | Logan | Security checklist backed by tests (RUN ownership, read-API isolation, prompt injection, log hygiene); final documentation; demo script and recording | Complete |
 
 ---
 
@@ -91,14 +91,14 @@ flowchart LR
 | **CloudFront + S3** | Serves the React web app over HTTPS. The S3 bucket is private; only CloudFront can read it, through Origin Access Control. |
 | **Amazon Cognito** | Handles sign-up (with email verification), sign-in, and short-lived JWTs. A user's Cognito `sub` is the key for all of their data. |
 | **API Gateway (HTTP API)** | The public API. A JWT authorizer rejects missing or invalid tokens before anything else runs. The two `POST` routes send messages **directly to SQS** with no Lambda in between, attaching the caller's `sub` from the verified token as a message attribute. The `GET` routes call the read Lambda. All routes are throttled. |
-| **SQS job queue + DLQ** | Decouples requests from processing, so an agent loop can take longer than API Gateway's 30-second limit. Each job is retried up to 3 times, then moved to the dead-letter queue. |
-| **Router Lambda** | A container image from ECR. For a ROUTE job it validates the input, creates the prompt item, runs the agent loop on Bedrock, and saves the recommendation and trace. For a RUN job it checks that the caller owns the prompt, calls the chosen model, and saves the response, tokens, latency, and cost. It trusts the user ID only from the message attribute, never the message body. |
+| **SQS job queue + DLQ** | Decouples requests from processing, so an agent loop can take longer than API Gateway's 30-second limit. Each job gets 3 attempts (the retries come back after 10 and 20 seconds); after the third failure it moves to the dead-letter queue. |
+| **Router Lambda** | A container image from ECR. For a ROUTE job it validates the input, creates the prompt item, runs the agent loop on Bedrock, and saves the recommendation and trace. For a RUN job it checks that the caller owns the prompt, calls the chosen model, and saves the response, tokens, latency, and cost. It trusts the user ID only from the message attribute, never the message body. If an attempt fails, the retry takes over the prompt or run it left behind; the third failure marks it FAILED. |
 | **Agent loop** | Our own loop inside the Router (not a managed agent service): the agent model calls `get_candidate_models`, `estimate_cost`, and `get_recent_prompts`, then `submit_recommendation`. It runs at most 6 steps, every answer is validated against the catalog, and a rule-based fallback guarantees a recommendation. |
 | **Read Lambda** | Serves history, single prompts with their runs, the model catalog, and a health check. It returns 404 for anything outside the caller's own data. |
 | **DynamoDB** | One on-demand table with generic `PK`/`SK` keys: prompts under `USER#<sub>`, runs under `PROMPT#<id>`, and the model catalog under `CATALOG`. Conditional writes make duplicate deliveries harmless. |
-| **Amazon Bedrock** | Hosts the open-weight agent model (Qwen3 Next 80B by default) and the five catalog models (Nemotron Nano 9B, Qwen3 Next 80B, Qwen3 Coder Next, gpt-oss-120b, DeepSeek V3.2). No GPUs to manage; pay per token. |
+| **Amazon Bedrock** | Hosts the open-weight agent model (gpt-oss-120b, picked by a 20-prompt comparison in `docs/agent-model-eval.txt`) and the five catalog models (Nemotron Nano 9B, Qwen3 Next 80B, Qwen3 Coder Next, gpt-oss-120b, DeepSeek V3.2). No GPUs to manage; pay per token. |
 | **Amazon ECR** | Stores the Router container images, built and pushed by GitHub Actions. |
-| **CloudWatch + SNS** | Structured JSON logs (never prompt text), built-in and custom metrics, alarms (for example, any message in the DLQ), and a dashboard. Alarms email the team through SNS. |
+| **CloudWatch + SNS** | Structured JSON logs (never prompt text or responses), built-in metrics plus three custom ones (`AgentSteps`, `FallbackUsed`, `JobFailures`), five alarms, a dashboard, and a saved Logs Insights query. Alarms email the team through SNS. See [Monitoring and alerts](#monitoring-and-alerts). |
 | **GitHub Actions** | Runs tests on every push and pull request. Merges to `main` deploy the Router and the frontend automatically, authenticating to AWS with OIDC, so no AWS keys are stored in GitHub. |
 
 ### How requests flow
@@ -119,7 +119,7 @@ flowchart LR
 3. The Router confirms the caller owns the prompt, calls the chosen model through Bedrock, and saves the response, token counts, latency, and cost.
 4. The browser polls and shows the result.
 
-**Failures:** if processing throws an error, SQS retries the job. After 3 failed attempts the job moves to the DLQ, the prompt is shown as FAILED, and a CloudWatch alarm emails the team through SNS. Invalid input is marked FAILED immediately and never retried.
+**Failures:** if processing throws an error, the Router has SQS retry the job after 10 seconds, then 20, and the retry takes over the prompt or run that the failed attempt left in ROUTING or RUNNING. After the third failure the prompt or run is marked FAILED, the job moves to the DLQ, and a CloudWatch alarm emails the team through SNS. Invalid input is marked FAILED immediately and never retried.
 
 **Deploying:** merging to `main` runs GitHub Actions, which assumes a narrowly scoped AWS role through OIDC. Router changes build a new image, push it to ECR, and update the Lambda. Frontend changes rebuild the site, sync it to S3, and invalidate CloudFront. Infrastructure changes are reviewed and applied by hand with Terraform.
 
@@ -138,8 +138,8 @@ All project code and infrastructure as code live in one repository:
 | [`read_api/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/read_api) | Read-only Lambda for the `GET` routes |
 | [`frontend/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/frontend) | Vite + React web app |
 | [`.github/workflows/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/.github/workflows) | CI, Router deploy, and frontend deploy workflows |
-| [`scripts/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/scripts) | End-to-end smoke test |
-| [`docs/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/docs) | Implementation plan, Phase 1 guide, project context |
+| [`scripts/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/scripts) | End-to-end smoke test, agent-model comparison, and agent fixture recorder |
+| [`docs/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/docs) | Implementation plan, phase guides, security checklist, demo script, project context |
 
 Terraform state is stored remotely in a versioned, private S3 bucket with native state locking; it is not part of the repository.
 
@@ -149,19 +149,19 @@ Terraform state is stored remotely in a versioned, private S3 bucket with native
 
 Everything below is for working on the project: setting up your machine, deploying the stack (to our account or a fresh one), running locally, and testing. Follow it top to bottom on a fresh clone.
 
-**Status:** Phase 1 (walking skeleton) is deployed and verified. The Router currently uses rule-based recommendations; the Bedrock agent arrives in Phase 2.
+**Status:** all five phases are built. The agent picks models on Bedrock, runs and history work in the app, failed jobs end as FAILED with an email to the team, and every security-checklist item is backed by a test or a command.
 
-More detail: [implementation plan](docs/PromptPilot-implementation-plan.md) · [Phase 1 guide](docs/PHASE1-GUIDE.md) · [project context for Claude](docs/PromptPilot-context-for-Claude.md)
+More detail: [implementation plan](docs/PromptPilot-implementation-plan.md) · [Phase 1 guide](docs/PHASE1-GUIDE.md) · [Phase 4–5 guide](docs/PHASE4-5-GUIDE.md) · [security checklist](docs/SECURITY-CHECKLIST.md) · [demo script](docs/DEMO-SCRIPT.md) · [project context for Claude](docs/PromptPilot-context-for-Claude.md)
 
 ### Layout
 
 | Path | What lives there | Built in |
 |---|---|---|
 | `infra/` | Terraform root module (one file per area) and `catalog.json` | Phase 1 (monitoring in Phase 4) |
-| `router/` | Router Lambda (container image): handler, fallback rules, agent loop, tools, tests | Phases 1–3 |
-| `read_api/` | Read-only Lambda for the `GET` routes | Phases 1 and 3 |
+| `router/` | Router Lambda (container image): handler, agent loop, tools, fallback rules, metrics, tests | Phases 1–4 |
+| `read_api/` | Read-only Lambda for the `GET` routes, with tests | Phases 1, 3, and 5 |
 | `frontend/` | Vite + React web app | Phases 1 and 3 |
-| `scripts/` | `phase1-smoke-test.ps1` end-to-end test | Phase 1 |
+| `scripts/` | `phase1-smoke-test.ps1` end-to-end test; agent-model comparison and fixture recorder | Phases 1–2 |
 | `.github/workflows/` | CI and deploy workflows | Phase 1 |
 | `docs/` | Plan, guides, and project context | All phases |
 
@@ -192,6 +192,7 @@ aws sts get-caller-identity              # Account must be 261806339870
 - Copy code from the repo or a file, not from chat apps, which can insert invisible non-breaking spaces.
 - On Windows, pass JSON to the AWS CLI through files (`file://name.json`), created with `Set-Content -Encoding ascii`; PowerShell mangles inline JSON.
 - Never commit secrets. `.tfvars`, `.env`, and `.env.local` files are git-ignored.
+- Keep an `infra/terraform.tfvars` with the alarm email addresses (copy `infra/terraform.tfvars.example`). `terraform plan` stops with an error without it, so nobody can delete the alarm subscriptions by accident.
 
 ### Deployments
 
@@ -202,6 +203,7 @@ Merging to `main` deploys automatically:
 | `router/` | deploy-router | New image in ECR, Router Lambda updated |
 | `frontend/` | deploy-frontend | Site rebuilt, synced to S3, CloudFront invalidated |
 | `infra/` | none | Apply by hand: `cd infra; terraform plan; terraform apply` |
+| `read_api/` | none | Also by hand: `terraform apply` zips and uploads the read Lambda |
 
 ### Deploy from scratch
 
@@ -251,10 +253,14 @@ aws ecr describe-images --repository-name promptpilot-router --query "imageDetai
 
 **5. Create everything else**
 
+Copy `terraform.tfvars.example` to `terraform.tfvars` (in `infra`) and put the team's email addresses in it; the apply stops without it.
+
 ```powershell
 terraform apply
 terraform output
 ```
+
+Each address then gets an email from AWS Notifications: click **Confirm subscription**, or no alarm emails arrive.
 
 **6. Set GitHub repository variables, part 2**
 
@@ -295,12 +301,58 @@ cd router
 python -m pip install -r requirements-dev.txt
 python -m pytest
 
+# Read API unit tests (no AWS needed)
+cd ..\read_api
+python -m pip install -r requirements-dev.txt
+python -m pytest
+cd ..
+
 # End-to-end against the deployed stack (from the repo root)
 Set-ExecutionPolicy -Scope Process Bypass
 .\scripts\phase1-smoke-test.ps1 -UserA "you+a@pitt.edu" -UserB "you+b@pitt.edu" -Password "Smoke-Test-2026!"
 ```
 
 The smoke test creates and confirms its two test users, then checks authentication, the happy path, user isolation, a spoofed `userSub`, invalid input, duplicate delivery, and history order. It should end with `15 passed, 0 failed`. The password must have 8+ characters with upper, lower, number, and symbol, and no commas.
+
+The unit tests also cover the Phase 4 failure handling (retries, takeover, FAILED on the last attempt, metrics, both fault modes) and the Phase 5 security checks; CI runs both suites on every push. Run each from its own folder: `router` and `read_api` each have a `conftest.py`.
+
+### Monitoring and alerts
+
+Everything is in `infra/monitoring.tf`. Open the dashboard with `terraform output -raw dashboard_url` (from `infra`).
+
+| Alarm | Fires when | Usual cause |
+|---|---|---|
+| `promptpilot-dlq-not-empty` | 1 or more jobs in the dead-letter queue | A job failed 3 times |
+| `promptpilot-router-errors` | More than 3 failed Router attempts in 5 minutes | Bedrock errors, a bug, or `FAULT_INJECT=throw` |
+| `promptpilot-queue-oldest-message` | A job has waited more than 5 minutes | The Router is down, paused, or failing |
+| `promptpilot-api-5xx-rate` | More than 5% of API requests return 5xx in 5 minutes | The read Lambda is failing |
+| `promptpilot-fallback-rate` | The fallback made more than 30% of an hour's recommendations | The agent model is misbehaving, or `FAULT_INJECT=bad_model` |
+
+The Router publishes three custom metrics in Embedded Metric Format (namespace `PromptPilot`, dimension `Service=router`): `AgentSteps` per recommendation; `FallbackUsed`, 1 or 0 per recommendation, so its average is the fallback rate; and `JobFailures`, the failed attempts the handler catches, which Lambda's own `Errors` metric never sees.
+
+**When a job lands in the DLQ:** open the saved Logs Insights query `promptpilot/prompt-timeline`, paste the prompt ID, and look for `attempt_failed` and `gave_up`. Fix the cause, then purge the DLQ: `aws sqs purge-queue --queue-url (terraform output -raw dlq_url)`. The DLQ alarm clears only when the queue is empty. A redrive wouldn't rerun the job, because its prompt is already FAILED; the user submits it again.
+
+### Fault injection (demo only)
+
+`FAULT_INJECT` on the Router Lambda is `off` by default. Change it only through Terraform, from `infra`:
+
+```powershell
+terraform apply -var="fault_inject=throw"      # every new prompt fails: retries, FAILED, DLQ, alarms
+terraform apply -var="fault_inject=bad_model"  # the agent's choice is replaced with a fake model: fallback
+terraform apply                                # back to off
+```
+
+Don't use `aws lambda update-function-configuration` for this: it replaces all of the function's environment variables. Step by step, with what to expect: [Phase 4–5 guide](docs/PHASE4-5-GUIDE.md).
+
+### Adding a model to the catalog
+
+1. Check the model is active in us-east-1: `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table`. Then send it one Converse request (the Bedrock check in `docs/PromptPilot-context-for-Claude.md` shows how).
+2. Add an entry to `infra/catalog.json` with the same fields as the others. `SK` is `MODEL#<slug>`; the slug is the ID the agent, the fallback rules, and the app use. Take prices from the official Bedrock pricing page.
+3. `cd infra; terraform apply`. This seeds the DynamoDB item and adds the model's ARN to the Router's `bedrock:InvokeModel` policy, which `catalog.tf` builds from `catalog.json`.
+4. The agent sees the new model within 5 minutes (the catalog cache). To use it in the rule-based fallback too, add it to `router/app/fallback.py`; `test_fallback.py` checks that every rule model is in the catalog.
+5. Update the model count in the smoke test's `GET /models` check (it expects 5), then run the unit tests and the smoke test.
+
+Reasoning models need no special handling: the Router keeps only the text after `</think>`. If a model needs a system prompt, the way Nemotron gets `/no_think`, add it next to `NEMOTRON` in `router/app/handler.py`.
 
 ### Troubleshooting
 
@@ -314,11 +366,25 @@ The smoke test creates and confirms its two test users, then checks authenticati
 | Terraform `Invalid character` on every line | Non-breaking spaces from a chat app; rewrite the file from the repo |
 | `https://cognito-idp.<cognito... is not a valid URL` locally | `frontend/.env.local` has placeholders; regenerate it and restart `npm run dev` |
 | Smoke test: `Output "api_url" not found` | The full `terraform apply` hasn't run yet |
+| `alert_emails is empty` on `terraform plan` | `infra/terraform.tfvars` is missing: copy `terraform.tfvars.example` and fill in the addresses |
+| No alarm emails | Each address must click **Confirm subscription** in the email from AWS Notifications (check spam). Until then, `aws sns list-subscriptions-by-topic --topic-arn (terraform output -raw alerts_topic_arn)` shows `PendingConfirmation` |
+| The DLQ alarm stays in ALARM | It clears only when the DLQ is empty; purge it once you've looked at the message |
+| Every new prompt fails or uses the fallback | `FAULT_INJECT` is still on: run `terraform apply` with no `-var` |
 
 ### Teardown
 
-Not until after the final demo. Then `cd infra; terraform destroy`. The state bucket, budget, IAM users and group, and the shared GitHub OIDC provider are not managed by Terraform; delete those by hand if you want a clean account.
+Not until after the final demo. Then `cd infra; terraform destroy`. The state bucket, budget, IAM users and group, and the shared GitHub OIDC provider are not managed by Terraform; delete those by hand if you want a clean account. `terraform destroy` also deletes the SNS topic and its subscriptions; the next apply sends new confirmation emails.
+
+### Security
+
+The Phase 5 security checklist, with the test or command behind each item, is in [docs/SECURITY-CHECKLIST.md](docs/SECURITY-CHECKLIST.md).
 
 ### Permissions note
 
 The GitHub Actions deploy role allows `ecr:GetAuthorizationToken` on `*` because AWS does not support scoping that action to a resource. Every other permission names specific ARNs.
+
+---
+
+## AI usage
+
+We used Claude (Anthropic) throughout the project: to brainstorm the design and draft parts of the proposal, and to help write code, tests, and documentation in every phase. Each change was reviewed and tested by a team member before it was merged.

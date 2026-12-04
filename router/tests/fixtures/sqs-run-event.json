@@ -1,0 +1,19 @@
+{
+  "Records": [
+    {
+      "messageId": "22222222-3333-4444-5555-666666666666",
+      "receiptHandle": "test-receipt-handle",
+      "body": "{\"runId\": \"01JD8X4K9QZ7Y6W5V4T3S2R1R0\"}",
+      "attributes": {
+        "ApproximateReceiveCount": "1"
+      },
+      "messageAttributes": {
+        "type": {"stringValue": "RUN", "dataType": "String"},
+        "userSub": {"stringValue": "user-sub-aaaa", "dataType": "String"},
+        "promptId": {"stringValue": "01JD8X4K9QZ7Y6W5V4T3S2R1P0", "dataType": "String"}
+      },
+      "eventSource": "aws:sqs",
+      "awsRegion": "us-east-1"
+    }
+  ]
+}

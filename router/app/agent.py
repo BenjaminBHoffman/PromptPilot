@@ -1,9 +1,12 @@
-"""Agent loop (Plan: Step 2.2).
+"""Agent loop (Plan: Steps 2.2, 4.2, and 4.4).
 
 Runs the Bedrock Converse tool-use loop: at most 6 steps, one retry on an
-invalid submission, then the rule-based fallback.
+invalid submission, then the rule-based fallback. Each step is also logged
+as one JSON line (never the prompt text or the tool output).
 """
 
+import json
+import logging
 import os
 import time
 
@@ -11,7 +14,10 @@ import boto3
 
 from app import fallback, tools
 
+logger = logging.getLogger(__name__)
+
 MAX_STEPS = 6
+FAULT_MODEL_ID = "fault-injected-model"  # FAULT_INJECT=bad_model submits this (demo only)
 ROUTER_MODEL_ID = os.environ.get("ROUTER_MODEL_ID", "openai.gpt-oss-120b-1:0")
 
 # Keys match fallback.RULES, which is the list the handler validates against.
@@ -64,7 +70,12 @@ def run_agent(prompt_item, user_sub):
     messages = [
         {"role": "user", "content": [{"text": build_user_message(prompt_item)}]}
     ]
+    prompt_id = prompt_item.get("SK", "").removeprefix("PROMPT#") or None  # for logs
     trace, retries_left = [], 1
+
+    def add_step(step, tool, summary, started):
+        trace.append(step_record(step, tool, summary, started))
+        log_step(prompt_id, trace[-1])
 
     for step in range(MAX_STEPS):
         started = time.monotonic()
@@ -80,7 +91,7 @@ def run_agent(prompt_item, user_sub):
 
         tool_uses = [c["toolUse"] for c in msg["content"] if "toolUse" in c]
         if not tool_uses:  # model answered in text instead of a tool
-            trace.append(step_record(step, "text", "replied in text; nudged", started))
+            add_step(step, "text", "replied in text; nudged", started)
             messages.append(nudge("Call submit_recommendation to finish."))
             continue
 
@@ -89,21 +100,23 @@ def run_agent(prompt_item, user_sub):
             name = tu["name"]
             tool_input = tu["input"] if isinstance(tu.get("input"), dict) else {}
             if name == "submit_recommendation":
+                if os.environ.get("FAULT_INJECT") == "bad_model":  # Step 4.4 demo
+                    tool_input = {**tool_input, "model_id": FAULT_MODEL_ID}
                 ok, error = tools.validate_submission(tool_input)
                 if ok:
-                    trace.append(step_record(step, name, "submitted", started))
+                    add_step(step, name, "submitted", started)
                     return to_recommendation(tool_input), trace, False
-                trace.append(step_record(step, name, f"invalid: {error}", started))
+                add_step(step, name, f"invalid: {error}", started)
                 if retries_left == 0:  # second invalid submission
                     return fallback_recommendation(prompt_item), trace, True
                 retries_left -= 1
                 results.append(tool_error(tu, error))
             elif name in tools.TOOLS:
                 output = tools.TOOLS[name](tool_input, prompt_item, user_sub)
-                trace.append(step_record(step, name, summarize(name, output), started))
+                add_step(step, name, summarize(name, output), started)
                 results.append(tool_result(tu, output))
             else:
-                trace.append(step_record(step, name, "unknown tool", started))
+                add_step(step, name, "unknown tool", started)
                 results.append(tool_error(tu, f"there is no tool named {name}"))
 
         messages.append({"role": "user", "content": results})
@@ -151,6 +164,21 @@ def step_record(step, tool, summary, started):
         "summary": summary[:200],
         "ms": int((time.monotonic() - started) * 1000),
     }
+
+
+def log_step(prompt_id, entry):
+    """One JSON log line per step (Step 4.2), for Logs Insights. ok is False for
+    a step the loop had to correct: a text reply, an invalid submission, or an
+    unknown tool."""
+    ok = entry["tool"] != "text" and not entry["summary"].startswith(("invalid", "unknown"))
+    logger.info(json.dumps({
+        "event": "agent_step",
+        "promptId": prompt_id,
+        "step": entry["step"],
+        "tool": entry["tool"],
+        "ms": entry["ms"],
+        "ok": ok,
+    }))
 
 
 def summarize(name, output):

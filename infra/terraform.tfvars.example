@@ -1,0 +1,8 @@
+# Copy this file to terraform.tfvars in this folder (git-ignored) and list the
+# team's addresses. Everyone who runs terraform plan or apply needs the file:
+# monitoring.tf refuses to plan without it, so no apply can drop the alerts.
+alert_emails = [
+  "lek167@pitt.edu",
+  "ccm115@pitt.edu",
+  "replace-with-bens-new-address@example.com",
+]

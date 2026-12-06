@@ -32,6 +32,8 @@ A web app where an **AI agent picks the right model for a prompt**. A user signs
 | Ben Hoffman | `ben` | API Gateway, read Lambda, DynamoDB data model, Terraform |
 | Charlie Mattern | `charlie` | Router agent (Bedrock, tools, agent loop), CI/CD; set up the AWS account |
 
+By phase (as in the README): Charlie built Phases 0–1, Ben Phases 2–3, and Logan Phases 4–5, including the Phase 4 changes to the Router.
+
 Repository: `https://github.com/BenjaminBHoffman/PromptPilot` (the deploy role trusts only this exact name on `main`)
 
 ## Decisions
@@ -135,6 +137,8 @@ GitHub Actions (OIDC) ──> ECR image + Lambda update; S3 sync + CloudFront in
 - RUN: **ownership check** (`GetItem USER#<sub>/PROMPT#<id>`; if missing, discard) → prompt must be `RECOMMENDED` → create run item → call the model via Converse (`/no_think` system prompt for Nemotron; strip anything before `</think>`) → write response, tokens, latency, cost, `DONE` or `FAILED`.
 - Validation errors fail immediately (delete the message). Throttling and 5xx are retried by SQS.
 - SQS: batch size 1, `ReportBatchItemFailures`, visibility timeout 30 min (6× the 5-min function timeout), `maxReceiveCount = 3`.
+- **Retries (Phase 4):** when a job raises, the Router calls `ChangeMessageVisibility` so SQS retries it after 10 s, then 20 s, not 30 minutes. A retry takes over an item left in `ROUTING` or `RUNNING`: allowed on a redelivery, or once its `updatedAt` is older than 5 minutes, and conditional on the `updatedAt` it read, so only one retry wins. The third failure marks the prompt or run `FAILED`; the message moves to the DLQ on its next receive.
+- An `autoRun` run uses the prompt's ULID as its run ID, so a retry can find and finish it.
 
 ### Agent design
 
@@ -180,9 +184,12 @@ The read Lambda takes `sub` only from `event.requestContext.authorizer.jwt.claim
 - **GitHub deploy role (OIDC, `main` branch only):** ECR push on the router repo (`ecr:GetAuthorizationToken` needs `*`, explained in README); `lambda:UpdateFunctionCode`/`GetFunction` on the Router; S3 put/delete/list on the site bucket; `cloudfront:CreateInvalidation` on our distribution.
 - No secrets anywhere: OIDC for CI, roles for Lambdas, no third-party APIs. Never log prompt text or responses.
 
-### Observability
+### Observability (built in Phase 4)
 
-JSON logs with `promptId`, `runId`, `step`, `tool`, `ms`, `ok` (14-day retention). EMF metrics `AgentSteps` and `FallbackUsed`. Alarms to SNS email: DLQ ≥ 1; Router errors > 3 in 5 min; oldest message > 5 min; API 5xx > 5%; fallback > 30% in an hour. One dashboard. A dev-only `FAULT_INJECT` env var (`throw` or `bad_model`) for the demo.
+- **Logs:** one JSON line per event (`received`, `agent_step`, `recommended`, `attempt_failed`, `gave_up`, `reclaimed`, `run_done`, ...) with `promptId`, `runId`, `step`, `tool`, `ms`, `ok`, and `attempt` where they apply; never prompt text, responses, or the Cognito sub. 14-day retention. Saved Logs Insights query: `promptpilot/prompt-timeline`.
+- **Custom metrics** (EMF from `router/app/metrics.py`; namespace `PromptPilot`, dimension `Service=router`): `AgentSteps`; `FallbackUsed` (0 or 1, so its Average is the fallback rate); `JobFailures` (caught failures, which Lambda's `Errors` metric never sees because the handler reports them as batch item failures).
+- **Alarms** (`infra/monitoring.tf`) to SNS email: DLQ ≥ 1; Router errors > 3 in 5 min (`JobFailures` plus Lambda `Errors`); oldest message > 5 min; API 5xx > 5%; fallback > 30% in an hour. One dashboard.
+- **Fault injection** (`FAULT_INJECT`, dev only, default `off`, set with `terraform apply -var="fault_inject=..."`): `throw` fails every new prompt after saving it (retries, FAILED, DLQ, alarms, in about a minute); `bad_model` replaces the agent's submitted model with a fake one (two invalid submissions, then the fallback).
 
 ---
 
@@ -190,18 +197,19 @@ JSON logs with `promptId`, `runId`, `step`, `tool`, `ms`, `ok` (14-day retention
 
 ```
 PromptPilot/        (repo root; .gitignore, .gitattributes committed)
-├── docs/           implementation plan + this context file (committed)
+├── docs/           plan, phase guides, security checklist, demo script, this context file
 ├── infra/          backend.tf providers.tf variables.tf outputs.tf frontend.tf auth.tf
-│                   api.tf routing.tf data.tf iam.tf monitoring.tf ci.tf catalog.tf catalog.json (catalog.json committed)
-├── router/         Dockerfile, app/{handler,agent,tools,fallback}.py, tests/fixtures/ (test JSON files committed)
-├── read_api/       handler.py
+│                   api.tf routing.tf data.tf iam.tf monitoring.tf ci.tf catalog.tf catalog.json
+│                   terraform.tfvars.example (copy to the git-ignored terraform.tfvars)
+├── router/         Dockerfile, app/{handler,agent,tools,fallback,metrics}.py, tests/ (+ fixtures/)
+├── read_api/       handler.py, tests/
 ├── frontend/       Vite + React (Amplify Auth for Cognito)
 └── .github/workflows/  ci.yml, deploy-router.yml, deploy-frontend.yml
 ```
 
 ---
 
-## Status (as of 2026-12-02)
+## Status (as of 2026-12-03)
 
 **Done:** proposal submitted; AWS account, IAM users, group, budget (with Ben's new email), and state bucket created; MFA on for root and `charlie`; Ben signed in; Bedrock access, all models, quotas, and prices verified; Nemotron `/no_think` tested; test fixtures, `catalog.json`, `.gitignore`, `.gitattributes`, and docs committed.
 
@@ -219,9 +227,13 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 - **Step 3.1, deployed and verified live:** RUN messages (ownership check, ready check, run item, Converse call, then response, tokens, latency, and cost) and `autoRun`. The RUN body is `{"runId": "<ULID>", "modelId": "<optional catalog id>"}`; without `modelId`, the recommended model runs.
 - **Step 3.2, written:** recommendation card (using `estimatedCostUsd`, which the Router now stores on each recommendation), agent steps panel, run buttons and results, and paged history. Still to check on the live site: Phase 3's "Done when" (submit, see the steps, run on the recommendation and on an override, then find it all in history after signing out and back in).
 
-**Known gaps:** a Bedrock throttling or 5xx error leaves a prompt in `ROUTING` or a run in `RUNNING` until Step 4.1's stuck-job recovery. There are no RUN ownership tests in the repo yet (Week 4). Two smoke-test checks expect the old hard-coded rules (cheapest → Nemotron, coding → Qwen3 Coder), so they're informational now.
+**Phase 4 written (Logan):** retries after 10 s and 20 s, stuck-job takeover, FAILED after the third attempt, `autoRun` run IDs, JSON step logs, EMF metrics, `infra/monitoring.tf` (SNS, five alarms, dashboard, saved query), and both fault modes. The Router changes are in `handler.py` (plus the new `metrics.py`) and `agent.py`; `docs/PHASE4-5-GUIDE.md` lists every change, the deploy steps, and how to trigger each alarm.
 
-**Next: Phase 4, reliability and observability,** starting with Step 4.1, stuck-job recovery.
+**Phase 5 written (Logan):** security checklist with the evidence for each item (`docs/SECURITY-CHECKLIST.md`); new tests for RUN ownership, read-API isolation, prompt injection, and log hygiene (52 Router tests and 17 read-API tests, both run by CI); the read API returns 400, not 500, for a malformed `nextToken`; the smoke test's two old-rule checks accept any catalog model; README updated; demo script with corrected goal labels (`docs/DEMO-SCRIPT.md`).
+
+**Fixed gaps:** prompts stuck in `ROUTING` and runs stuck in `RUNNING`, the missing RUN ownership tests, and the stale smoke-test checks.
+
+**Next:** deploy and verify Phases 4–5 with `docs/PHASE4-5-GUIDE.md` (it includes the two leftover Phase 1 checks), then record the demo with `docs/DEMO-SCRIPT.md`.
 
 **Deployed values:** run `terraform output` in `infra` (API URL, CloudFront domain, Cognito IDs, site bucket, distribution ID, deploy role ARN, queue URL). The GitHub repository has these as Actions *variables*: `AWS_DEPLOY_ROLE_ARN`, `API_URL`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `SITE_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`.
 
@@ -234,8 +246,8 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 | 2 | ✅ CloudFront; polling UI | ✅ Read Lambda; catalog seed | ✅ CI/CD and first deploys |
 | 3 | Agent-steps panel: built by Ben in Step 3.2 | ✅ Help test the agent | ✅ Tools, agent loop, fallback, agent-model pick (Ben) |
 | 4 | Run UI, history page: built by Ben in Step 3.2 | Ownership and 404 tests | ✅ RUN handling, `autoRun` (Ben) |
-| 5 | Alarms, SNS, dashboard | Terraform cleanup, IAM review | Logs, metrics, fault injection, stuck-job recovery |
-| 6 | Demo recording | README | Security checklist, final fixes |
+| 5 | ✅ Alarms, SNS, dashboard | Terraform cleanup; IAM review ✅ in the security checklist (Logan) | ✅ Logs, metrics, fault injection, stuck-job recovery (Logan) |
+| 6 | Demo recording (script: `docs/DEMO-SCRIPT.md`) | ✅ README (Logan) | ✅ Security checklist, final fixes (Logan) |
 
 **Phase 1 goal ("walking skeleton"):** a new user can sign up, submit a prompt, and see a hard-coded recommendation, deployed entirely through Terraform and GitHub Actions. Build this before the agent.
 
@@ -284,3 +296,7 @@ PromptPilot/        (repo root; .gitignore, .gitattributes committed)
 - **Legacy or gated models** return `ResourceNotFoundException` or `AccessDeniedException`; pick another model from `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table`.
 - **OneDrive and Git:** OneDrive can lock or duplicate files inside `.git`. If Git acts strangely, move the repo outside OneDrive (for example `C:\dev\PromptPilot`).
 - **Avoid collisions:** work on a branch (`git switch -c yourname/topic`) and merge through a pull request. If a push is rejected, run `git pull --rebase origin main`, then push again.
+- **`terraform plan` fails with "alert_emails is empty":** `infra/terraform.tfvars` is missing; copy `terraform.tfvars.example` and fill in the addresses. Everyone who runs plan or apply needs it.
+- **Fault injection:** set it with `terraform apply -var="fault_inject=throw"` (or `bad_model`) and turn it off with a plain `terraform apply`. Never use `aws lambda update-function-configuration --environment`: it replaces all of the Router's environment variables.
+- **The DLQ alarm stays in ALARM:** it clears only when the DLQ is empty; purge it after looking at the message. A redrive won't rerun a prompt that's already FAILED.
+- **Run the Router tests from `router` and the read-API tests from `read_api`:** both folders have a `conftest.py`, so one pytest session can't run both.

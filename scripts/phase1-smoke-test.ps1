@@ -4,6 +4,8 @@
 #   .\scripts\phase1-smoke-test.ps1 -UserA "you+a@pitt.edu" -UserB "you+b@pitt.edu" -Password "Test-Pass-2026!"
 # Creates and confirms the two test users if they don't exist yet.
 # The password needs upper, lower, number, and symbol, and no commas.
+# Phase 5: the two recommendation checks accept any catalog model, because the
+# agent (not the Phase 1 hard-coded rules) picks the model now.
 
 param(
     [Parameter(Mandatory = $true)] [string]$UserA,
@@ -97,6 +99,7 @@ Check "GET /prompts without a token returns 401" ($r.Status -eq 401) "got $($r.S
 
 $r = Call "GET" "/models" $tokenA $null
 Check "GET /models returns the 5 catalog models" ($r.Status -eq 200 -and @($r.Json.models).Count -eq 5) "got $($r.Status), $(@($r.Json.models).Count) models"
+$catalog = @($r.Json.models | ForEach-Object { $_.modelId })
 
 # ---------- Happy path ----------
 $idOk = New-Ulid
@@ -104,12 +107,13 @@ $r = Call "POST" "/prompts" $tokenA @{ promptId = $idOk; text = "Summarize this 
 Check "POST /prompts is accepted" ($r.Status -eq 200) "got $($r.Status)"
 $r = Wait-Prompt $idOk $tokenA
 Check "prompt reaches RECOMMENDED" ($r.Json.status -eq "RECOMMENDED") "status: $($r.Json.status). If it stays 404, check the Router log for hasUserSub."
-Check "cheapest short prompt recommends nemotron-nano-9b-v2" ($r.Json.recommendation.modelId -eq "nemotron-nano-9b-v2") "got $($r.Json.recommendation.modelId)"
+$rec = $r.Json.recommendation
+Check "the recommendation is a catalog model with a reason and two alternatives" (($catalog -contains $rec.modelId) -and [bool]$rec.reason -and @($rec.alternatives).Count -eq 2) "got $($rec.modelId)"
 
 $idCode = New-Ulid
 Call "POST" "/prompts" $tokenA @{ promptId = $idCode; text = "Why does this python function throw an error?"; preference = "balanced" } | Out-Null
 $r = Wait-Prompt $idCode $tokenA
-Check "coding prompt recommends qwen3-coder-next" ($r.Json.recommendation.modelId -eq "qwen3-coder-next") "got $($r.Json.recommendation.modelId)"
+Check "coding prompt is RECOMMENDED with the agent's steps saved" ($r.Json.status -eq "RECOMMENDED" -and [bool]$r.Json.agentTrace) "status: $($r.Json.status)"
 
 # ---------- Security ----------
 $idSpoof = New-Ulid

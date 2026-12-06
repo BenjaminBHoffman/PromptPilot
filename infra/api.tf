@@ -96,7 +96,7 @@ data "archive_file" "read_api" {
   type        = "zip"
   source_dir  = "${path.module}/../read_api"
   output_path = "${path.module}/build/read_api.zip"
-  excludes    = ["__pycache__", "tests"]
+  excludes    = ["__pycache__", "tests", ".pytest_cache", "requirements-dev.txt"]
 }
 
 resource "aws_cloudwatch_log_group" "read_api" {

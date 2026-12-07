@@ -122,7 +122,7 @@ Run these from `infra`. Alarm emails usually arrive within a few minutes of the 
 terraform apply -var="fault_inject=throw"
 ```
 
-In the app, submit **two** prompts: the Router-errors alarm needs more than 3 failures, and each prompt fails 3 times. Each shows `ROUTING…`, then about 30 seconds later `Failed: Gave up after 3 attempts (RuntimeError); the job went to the dead-letter queue.` Watch the attempts:
+In the app, submit **three** prompts: the Router-errors alarm needs more than 3 failures, and each prompt fails 3 times. Each shows `ROUTING…`, then about 30 seconds later `Failed: Gave up after 3 attempts (RuntimeError); the job went to the dead-letter queue.` Watch the attempts:
 
 ```powershell
 aws logs tail /aws/lambda/promptpilot-router --since 5m --format short | Select-String "attempt_failed|gave_up"

@@ -18,7 +18,7 @@ Each item from the plan, with what enforces it and what proves it. The unit test
 
 ## 1. `userSub` only from message attributes
 
-- [ ] Done
+- [x] Done
 
 **Enforced by:** `handle_record` in `router/app/handler.py` reads `userSub` from `messageAttributes`, which API Gateway fills from the verified JWT (`infra/api.tf`). The body is never read for it, and every key is built from it (`USER#<sub>`).
 
@@ -26,7 +26,7 @@ Each item from the plan, with what enforces it and what proves it. The unit test
 
 ## 2. RUN for another user's prompt is discarded
 
-- [ ] Done
+- [x] Done
 
 **Enforced by:** `handle_run` looks the prompt up under the caller's own `USER#<sub>` key. If it isn't there, the message is dropped before anything is written or any model is called. Run items also store `ownerSub`: the read Lambda only shows the caller's runs, and the Phase 4 failure handling only takes over or fails a run whose `ownerSub` is the caller.
 
@@ -34,7 +34,7 @@ Each item from the plan, with what enforces it and what proves it. The unit test
 
 ## 3. The read Lambda returns 404 for another user's prompt
 
-- [ ] Done
+- [x] Done
 
 **Enforced by:** `read_api/handler.py` takes `sub` only from the JWT claims and reads only under `USER#<sub>`, so a missing prompt and someone else's prompt both return 404. Runs are filtered by `ownerSub`. A `nextToken` must be the caller's own key; since Phase 5 it must also be well formed, because a malformed one used to cause a 500.
 
@@ -42,7 +42,7 @@ Each item from the plan, with what enforces it and what proves it. The unit test
 
 ## 4. Prompt injection
 
-- [ ] Done
+- [x] Done
 
 **Enforced by:**
 
@@ -57,7 +57,7 @@ Each item from the plan, with what enforces it and what proves it. The unit test
 
 ## 5. IAM
 
-- [ ] Done
+- [x] Done
 
 Reviewed `infra/iam.tf`, `infra/ci.tf`, and the new `infra/monitoring.tf`:
 
@@ -76,7 +76,7 @@ Phase 4 added no IAM. The EMF metrics travel in the Router's own logs; `ChangeMe
 
 ## 6. No prompt text or responses in logs
 
-- [ ] Done
+- [x] Done
 
 **Enforced by:** every Router log line goes through `log()` in `handler.py` or `log_step()` in `agent.py`, which only take IDs, statuses, counts, timings, and exception class names. EMF lines hold only counts, and the read Lambda doesn't log. Cognito subs aren't logged either: `hasUserSub` is a boolean.
 
@@ -92,7 +92,7 @@ Expect `[]`.
 
 ## 7. Block Public Access
 
-- [ ] Done
+- [x] Done
 
 **Enforced by:** `infra/frontend.tf` (`aws_s3_bucket_public_access_block.site`). The state bucket was created with all four settings on (README, Deploy from scratch, step 1).
 
@@ -107,7 +107,7 @@ All four values should be `True` for both buckets.
 
 ## 8. No secrets in git
 
-- [ ] Done
+- [x] Done
 
 **Enforced by:** `.gitignore` ignores `*.tfvars`, `.env`, `.env.*`, `*.pem`, `*accessKeys*.csv`, and `credentials`. GitHub authenticates with OIDC, so there are no AWS keys in the repository or its settings; the deploy workflows use Actions *variables*, none of them secret.
 
@@ -122,8 +122,8 @@ Both should print nothing (`terraform.tfvars.example` doesn't match).
 
 ## Leftover Phase 1 checks
 
-- [ ] **Two-user walkthrough:** in the browser, sign up as a second user (for example `you+b@pitt.edu`); their history is empty. The app has no per-prompt URLs, so the API-level 404 for another user's prompt is covered by item 3 and the smoke test.
-- [ ] **`POST` without a valid token returns 401:** from `infra`, both lines should print `401`:
+- [x] **Two-user walkthrough:** in the browser, sign up as a second user (for example `you+b@pitt.edu`); their history is empty. The app has no per-prompt URLs, so the API-level 404 for another user's prompt is covered by item 3 and the smoke test.
+- [x] **`POST` without a valid token returns 401:** from `infra`, both lines should print `401`:
 
 ```powershell
 $api = (terraform output -raw api_url).TrimEnd('/')

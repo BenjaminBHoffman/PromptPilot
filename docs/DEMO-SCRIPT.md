@@ -64,7 +64,7 @@ Record this part separately and cut the waiting.
 2. **Logs Insights:** `promptpilot/prompt-timeline` for prompt 1 shows one `agent_step` line per tool call, then `recommended`. Mention that prompt text is never logged.
 3. **Dashboard:** requests, agent steps, fallback rate, queue and DLQ depth, alarm states.
 4. **Fault injection, `throw`** (run `terraform apply -var="fault_inject=throw"` from `infra` before this take):
-   - Submit two prompts. Each shows `ROUTING…`.
+   - Submit three prompts. Each shows `ROUTING…`.
    - Within about 30 seconds the log shows `attempt_failed` 1, 2, and 3, then `gave_up`, and the app shows **Failed**.
    - The DLQ now holds the messages.
    - Cut to the two alarm emails, `promptpilot-router-errors` and `promptpilot-dlq-not-empty`.

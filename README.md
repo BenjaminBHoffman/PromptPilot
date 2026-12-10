@@ -101,6 +101,22 @@ flowchart LR
 | **CloudWatch + SNS** | Structured JSON logs (never prompt text or responses), built-in metrics plus three custom ones (`AgentSteps`, `FallbackUsed`, `JobFailures`), five alarms, a dashboard, and a saved Logs Insights query. Alarms email the team through SNS. See [Monitoring and alerts](#monitoring-and-alerts). |
 | **GitHub Actions** | Runs tests on every push and pull request. Merges to `main` deploy the Router and the frontend automatically, authenticating to AWS with OIDC, so no AWS keys are stored in GitHub. |
 
+### Service justification
+
+| Service | Why we chose it over the alternatives |
+|---|---|
+| S3 + CloudFront | Hosting a static React site costs almost nothing and needs no server, unlike EC2 or ECS. CloudFront adds HTTPS and caching and keeps the bucket private. |
+| Cognito | Managed sign-up, email verification, and JWTs that API Gateway checks natively, so we never store passwords ourselves. |
+| API Gateway (HTTP API) | Pay-per-request, with a built-in JWT authorizer and throttling, and it can send writes straight to SQS. An ALB bills by the hour even when idle. |
+| SQS + DLQ | Agent runs can outlast API Gateway's 30-second limit. The queue decouples requests from processing, retries failures, and isolates bad jobs. We picked it over Step Functions because the agent decides its number of steps at runtime. |
+| Lambda | Traffic is bursty and idle most of the day, so pay-per-use beats always-on ECS tasks or EC2 instances. |
+| ECR | Stores the Router's container image. A container image lets us pin dependencies, and Lambda pulls it straight from ECR. |
+| DynamoDB | Our access patterns are all key-based (a user's prompts newest first, runs by prompt), with on-demand billing and conditional writes for duplicate deliveries. RDS would need an always-on instance and a VPC. |
+| Bedrock | Pay-per-token access to open-weight models with no GPUs to manage, unlike self-hosting on GPU instances. |
+| CloudWatch | Native logs, custom metrics, alarms, and a dashboard with no extra agent to run. |
+| SNS | The built-in alarm action for emailing the team. |
+| IAM | Least-privilege roles for each component, plus a GitHub OIDC role so no access keys exist anywhere. |
+
 ### How requests flow
 
 **Submitting a prompt**

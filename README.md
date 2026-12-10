@@ -25,11 +25,19 @@ CS 1660/2060 Final Project, University of Pittsburgh.
 | 2: The agent | Ben | Bedrock Converse tool-use loop with four tools, step cap, schema validation, rule-based fallback; agent-model comparison; tests replaying recorded Bedrock responses | Complete |
 | 3: Runs and history | Ben | RUN handling with ownership checks, running prompts on the chosen model, `autoRun`; agent-steps panel, run results, and history in the UI | Complete |
 | 4: Reliability and observability | Logan | Retries in seconds, stuck-job recovery, and FAILED after the third attempt; structured logs; custom metrics; five CloudWatch alarms and a dashboard; SNS email alerts; fault injection for the demo | Complete |
-| 5: Security, docs, demo | Logan | Security checklist backed by tests (RUN ownership, read-API isolation, prompt injection, log hygiene); final documentation; demo script and recording | Complete |
+| 5: Security, docs, demo | Logan | Security checks backed by tests (RUN ownership, read-API isolation, prompt injection, log hygiene); final documentation; demo video | Complete |
+
+---
+
+## Demo
+
+**Demo video:** `demo.mp4`, included in our submission zip. It shows sign-up and sign-in, recommendations with the agent's steps, runs and history that persist across sessions, the AWS side (DynamoDB, CloudWatch Logs Insights, the dashboard), both fault-injection tests with their alarm emails, isolation between users, our Terraform, and a GitHub Actions run building and pushing the Router image.
 
 ---
 
 ## Architecture
+
+The same diagram is also saved as [`architecture.png`](architecture.png), for viewing outside GitHub.
 
 ```mermaid
 flowchart LR
@@ -96,7 +104,7 @@ flowchart LR
 | **Agent loop** | Our own loop inside the Router (not a managed agent service): the agent model calls `get_candidate_models`, `estimate_cost`, and `get_recent_prompts`, then `submit_recommendation`. It runs at most 6 steps, every answer is validated against the catalog, and a rule-based fallback guarantees a recommendation. |
 | **Read Lambda** | Serves history, single prompts with their runs, the model catalog, and a health check. It returns 404 for anything outside the caller's own data. |
 | **DynamoDB** | One on-demand table with generic `PK`/`SK` keys: prompts under `USER#<sub>`, runs under `PROMPT#<id>`, and the model catalog under `CATALOG`. Conditional writes make duplicate deliveries harmless. |
-| **Amazon Bedrock** | Hosts the open-weight agent model (gpt-oss-120b, picked by a 20-prompt comparison in `docs/agent-model-eval.txt`) and the five catalog models (Nemotron Nano 9B, Qwen3 Next 80B, Qwen3 Coder Next, gpt-oss-120b, DeepSeek V3.2). No GPUs to manage; pay per token. |
+| **Amazon Bedrock** | Hosts the open-weight agent model (gpt-oss-120b, picked by a 20-prompt comparison of three candidate models) and the five catalog models (Nemotron Nano 9B, Qwen3 Next 80B, Qwen3 Coder Next, gpt-oss-120b, DeepSeek V3.2). No GPUs to manage; pay per token. |
 | **Amazon ECR** | Stores the Router container images, built and pushed by GitHub Actions. |
 | **CloudWatch + SNS** | Structured JSON logs (never prompt text or responses), built-in metrics plus three custom ones (`AgentSteps`, `FallbackUsed`, `JobFailures`), five alarms, a dashboard, and a saved Logs Insights query. Alarms email the team through SNS. See [Monitoring and alerts](#monitoring-and-alerts). |
 | **GitHub Actions** | Runs tests on every push and pull request. Merges to `main` deploy the Router and the frontend automatically, authenticating to AWS with OIDC, so no AWS keys are stored in GitHub. |
@@ -155,7 +163,6 @@ All project code and infrastructure as code live in one repository:
 | [`frontend/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/frontend) | Vite + React web app |
 | [`.github/workflows/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/.github/workflows) | CI, Router deploy, and frontend deploy workflows |
 | [`scripts/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/scripts) | End-to-end smoke test, agent-model comparison, and agent fixture recorder |
-| [`docs/`](https://github.com/BenjaminBHoffman/PromptPilot/tree/main/docs) | Implementation plan, phase guides, security checklist, demo script, project context |
 
 Terraform state is stored remotely in a versioned, private S3 bucket with native state locking; it is not part of the repository.
 
@@ -165,9 +172,7 @@ Terraform state is stored remotely in a versioned, private S3 bucket with native
 
 Everything below is for working on the project: setting up your machine, deploying the stack (to our account or a fresh one), running locally, and testing. Follow it top to bottom on a fresh clone.
 
-**Status:** all five phases are built. The agent picks models on Bedrock, runs and history work in the app, failed jobs end as FAILED with an email to the team, and every security-checklist item is backed by a test or a command.
-
-More detail: [implementation plan](docs/PromptPilot-implementation-plan.md) · [Phase 1 guide](docs/PHASE1-GUIDE.md) · [Phase 4–5 guide](docs/PHASE4-5-GUIDE.md) · [security checklist](docs/SECURITY-CHECKLIST.md) · [demo script](docs/DEMO-SCRIPT.md) · [project context for Claude](docs/PromptPilot-context-for-Claude.md)
+**Status:** all five phases are built. The agent picks models on Bedrock, runs and history work in the app, failed jobs end as FAILED with an email to the team, and the security requirements are backed by unit tests.
 
 ### Layout
 
@@ -179,7 +184,6 @@ More detail: [implementation plan](docs/PromptPilot-implementation-plan.md) · [
 | `frontend/` | Vite + React web app | Phases 1 and 3 |
 | `scripts/` | `phase1-smoke-test.ps1` end-to-end test; agent-model comparison and fixture recorder | Phases 1–2 |
 | `.github/workflows/` | CI and deploy workflows | Phase 1 |
-| `docs/` | Plan, guides, and project context | All phases |
 
 ### Prerequisites
 
@@ -242,7 +246,7 @@ aws iam create-open-id-connect-provider --url https://token.actions.githubuserco
 Then, for a different account or repository, update two values:
 
 - `infra/backend.tf`: the state bucket name.
-- `infra/variables.tf`: `github_repo`, in the subject format GitHub sends, `owner@ownerId/name@repoId` (ours is `BenjaminBHoffman@146292726/PromptPilot@1478295272`). To find it, temporarily add a workflow step that prints the OIDC token's `sub` claim; `docs/PHASE1-GUIDE.md` has one.
+- `infra/variables.tf`: `github_repo`, in the subject format GitHub sends, `owner@ownerId/name@repoId` (ours is `BenjaminBHoffman@146292726/PromptPilot@1478295272`). To find it, temporarily add a workflow step that prints the OIDC token's `sub` claim.
 
 **2. Create ECR and the deploy role**
 
@@ -358,11 +362,11 @@ terraform apply -var="fault_inject=bad_model"  # the agent's choice is replaced 
 terraform apply                                # back to off
 ```
 
-Don't use `aws lambda update-function-configuration` for this: it replaces all of the function's environment variables. Step by step, with what to expect: [Phase 4–5 guide](docs/PHASE4-5-GUIDE.md).
+Don't use `aws lambda update-function-configuration` for this: it replaces all of the function's environment variables.
 
 ### Adding a model to the catalog
 
-1. Check the model is active in us-east-1: `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table`. Then send it one Converse request (the Bedrock check in `docs/PromptPilot-context-for-Claude.md` shows how).
+1. Check the model is active in us-east-1: `aws bedrock list-foundation-models --region us-east-1 --by-output-modality TEXT --query "modelSummaries[?modelLifecycle.status=='ACTIVE'].[providerName,modelId]" --output table`. Then send it one test request with `aws bedrock-runtime converse`.
 2. Add an entry to `infra/catalog.json` with the same fields as the others. `SK` is `MODEL#<slug>`; the slug is the ID the agent, the fallback rules, and the app use. Take prices from the official Bedrock pricing page.
 3. `cd infra; terraform apply`. This seeds the DynamoDB item and adds the model's ARN to the Router's `bedrock:InvokeModel` policy, which `catalog.tf` builds from `catalog.json`.
 4. The agent sees the new model within 5 minutes (the catalog cache). To use it in the rule-based fallback too, add it to `router/app/fallback.py`; `test_fallback.py` checks that every rule model is in the catalog.
@@ -393,7 +397,7 @@ Not until after the final demo. Then `cd infra; terraform destroy`. The state bu
 
 ### Security
 
-The Phase 5 security checklist, with the test or command behind each item, is in [docs/SECURITY-CHECKLIST.md](docs/SECURITY-CHECKLIST.md).
+User IDs come only from verified tokens, every lookup is limited to the caller's own data, the agent's tools are read-only, prompt text and responses are never logged, and every IAM policy names specific resources. Unit tests check each of these.
 
 ### Permissions note
 
@@ -403,4 +407,4 @@ The GitHub Actions deploy role allows `ecr:GetAuthorizationToken` on `*` because
 
 ## AI usage
 
-We used Claude (Anthropic) throughout the project: to brainstorm the design and draft parts of the proposal, and to help write code, tests, and documentation in every phase. Each change was reviewed and tested by a team member before it was merged.
+We used Claude (Anthropic) throughout the project: to brainstorm the design and draft parts of the proposal, and to help write code, tests, and documentation in every phase. 
